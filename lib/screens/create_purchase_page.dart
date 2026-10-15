@@ -57,7 +57,9 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
     if (widget.initialDetail != null) {
       _selectedFarmId = widget.initialDetail!.farmId;
       _selectedSectorId = widget.initialDetail!.sectorId;
-      _selectedRequesterId = widget.initialDetail!.requesterId != 0 ? widget.initialDetail!.requesterId : null;
+      _selectedRequesterId = widget.initialDetail!.requesterId != 0
+          ? widget.initialDetail!.requesterId
+          : null;
       _items.clear();
       for (final it in widget.initialDetail!.items) {
         final draft = _DraftItem();
@@ -289,14 +291,15 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (ctx?.capabilities.createForOthers == true && (ctx?.users.isNotEmpty ?? false)) ...[
+                    if (ctx?.capabilities.createForOthers == true &&
+                        (ctx?.users.isNotEmpty ?? false)) ...[
                       DropdownButtonFormField<int>(
                         isExpanded: true,
                         decoration: const InputDecoration(
                           labelText: 'Solicitante (Opcional)',
                           border: OutlineInputBorder(),
                         ),
-                        value: _selectedRequesterId,
+                        initialValue: _selectedRequesterId,
                         items: [
                           const DropdownMenuItem<int>(
                             value: null,
