@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -480,6 +481,44 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                           ),
                         ],
                       ),
+                      if (_detail!.requesterName.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.person_outline,
+                              size: 20,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                'Solicitante: ${_detail!.requesterName}',
+                                style: context.textStyles.bodyMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                      if ((_detail!.paymentMethod ?? '').isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.payments_outlined,
+                              size: 20,
+                              color: AppColors.textSecondary,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                'Pagamento: ${_formatPaymentMethod(_detail!.paymentMethod!, _detail!.paymentMethodOther)}',
+                                style: context.textStyles.bodyMedium,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       if (_detail!.notes != null &&
                           _detail!.notes!.isNotEmpty) ...[
                         const SizedBox(height: AppSpacing.lg),
@@ -631,6 +670,43 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                                     ],
                                   ],
                                 ),
+                                if (item.purchaseRecord != null) ...[
+                                  const Divider(height: 24),
+                                  _buildPurchaseRecordCard(
+                                    context,
+                                    item.purchaseRecord!,
+                                  ),
+                                ],
+                                if (item.history != null &&
+                                    item.history!.purchaseCount > 0) ...[
+                                  const SizedBox(height: AppSpacing.sm),
+                                  _buildItemHistoryStrip(
+                                    context,
+                                    item.history!,
+                                  ),
+                                ],
+                                if (item.suggestedSuppliers.isNotEmpty) ...[
+                                  const SizedBox(height: AppSpacing.sm),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    children: [
+                                      Text(
+                                        'Fornecedores sugeridos:',
+                                        style: context.textStyles.labelSmall
+                                            ?.withColor(
+                                              AppColors.textSecondary,
+                                            ),
+                                      ),
+                                      ...item.suggestedSuppliers.map(
+                                        (s) => Chip(
+                                          label: Text(s),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
                                 if (item.quotes.isNotEmpty) ...[
                                   const Divider(height: 32),
                                   Text(
@@ -718,9 +794,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                           subtitle: Text(
                             '${(att.sizeBytes / 1024).toStringAsFixed(1)} KB',
                           ),
-                          onTap: () {
-                            // TODO: view attachment
-                          },
+                          trailing: const Icon(Icons.visibility_outlined),
+                          onTap: () => _viewAttachment(session, att),
                         );
                       }),
                       if (canEditSubmit) ...[
@@ -731,6 +806,45 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                           label: const Text('Adicionar Anexo'),
                         ),
                       ],
+                      if (_detail!.audit.isNotEmpty) ...[
+                        const SizedBox(height: AppSpacing.lg),
+                        Text(
+                          'Auditoria (${_detail!.audit.length})',
+                          style: context.textStyles.titleLarge?.bold,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        ..._detail!.audit.map((entry) {
+                          return Card(
+                            margin: const EdgeInsets.only(
+                              bottom: AppSpacing.xs,
+                            ),
+                            elevation: 0,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.sm),
+                              side: const BorderSide(
+                                color: AppColors.brandBorder,
+                              ),
+                            ),
+                            child: ListTile(
+                              dense: true,
+                              title: Text(
+                                entry.message?.isNotEmpty == true
+                                    ? entry.message!
+                                    : entry.eventType,
+                              ),
+                              subtitle: Text(
+                                [
+                                  if (entry.actorName.isNotEmpty)
+                                    entry.actorName,
+                                  if (entry.fromStatus != null &&
+                                      entry.toStatus != null)
+                                    '${entry.fromStatus} -> ${entry.toStatus}',
+                                ].join(' · '),
+                              ),
+                            ),
+                          );
+                        }),
+                      ],
                       const SizedBox(height: AppSpacing.xxl),
                     ],
                   ),
@@ -740,6 +854,183 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
         ),
       ),
     );
+  }
+
+  String _formatPaymentMethod(String method, String? other) {
+    final base = switch (method) {
+      'debit' => 'Débito',
+      'credit' => 'Crédito',
+      'boleto' => 'Boleto',
+      'pix' => 'Pix',
+      'other' => 'Outro',
+      _ => method,
+    };
+    if (other != null && other.trim().isNotEmpty) {
+      return '$base (${other.trim()})';
+    }
+    return base;
+  }
+
+  Widget _buildPurchaseRecordCard(
+    BuildContext context,
+    PurchaseRecord record,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.background,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: AppColors.brandBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Compra registrada: ${record.supplierName}',
+                  style: context.textStyles.titleSmall?.bold,
+                ),
+              ),
+              if (record.isEmergency)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.warningLight,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: const Text(
+                    'Emergencial',
+                    style: TextStyle(
+                      color: AppColors.warning,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Qtd: ${record.quantity} · Unid: R\$ ${record.unitPrice.toStringAsFixed(2)} · Total: R\$ ${record.totalPrice.toStringAsFixed(2)}',
+            style: context.textStyles.bodySmall,
+          ),
+          if ((record.orderNumber ?? '').isNotEmpty ||
+              (record.invoiceNumber ?? '').isNotEmpty)
+            Text(
+              [
+                if ((record.orderNumber ?? '').isNotEmpty)
+                  'Pedido: ${record.orderNumber}',
+                if ((record.invoiceNumber ?? '').isNotEmpty)
+                  'NF: ${record.invoiceNumber}',
+              ].join(' · '),
+              style: context.textStyles.bodySmall,
+            ),
+          if (record.isEmergency &&
+              (record.emergencyReason ?? '').isNotEmpty)
+            Text(
+              'Motivo: ${record.emergencyReason}',
+              style: context.textStyles.bodySmall,
+            ),
+          Text(
+            'Recebido: ${record.receivedQuantity} / ${record.quantity}',
+            style: context.textStyles.bodySmall?.withColor(
+              AppColors.textSecondary,
+            ),
+          ),
+          if (record.receipts.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Recebimentos (${record.receipts.length}):',
+              style: context.textStyles.labelSmall?.bold,
+            ),
+            ...record.receipts.map(
+              (r) => Text(
+                '• ${r.quantityReceived} un. (${r.receivedByName})${(r.notes ?? '').isNotEmpty ? ' - ${r.notes}' : ''}',
+                style: context.textStyles.bodySmall,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildItemHistoryStrip(
+    BuildContext context,
+    PurchaseHistorySummary history,
+  ) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppColors.infoLight,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        'Histórico: ${history.purchaseCount} compra(s)'
+        '${history.averageUnitPrice != null ? ' · Média R\$ ${history.averageUnitPrice}' : ''}'
+        '${history.lastUnitPrice != null ? ' · Último R\$ ${history.lastUnitPrice}' : ''}',
+        style: context.textStyles.bodySmall?.withColor(AppColors.info),
+      ),
+    );
+  }
+
+  Future<void> _viewAttachment(
+    AppSession session,
+    PurchaseAttachmentRef att,
+  ) async {
+    final viewAll = !session.purchaseCapabilities.isOwnScope;
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    try {
+      final Uint8List bytes = await api.downloadPurchaseAttachment(
+        attachmentId: att.id.toString(),
+        viewAll: viewAll,
+      );
+      if (!mounted) return;
+      final isImage = att.contentType.toLowerCase().startsWith('image/');
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(att.originalName),
+          content: isImage
+              ? InteractiveViewer(
+                  child: Image.memory(
+                    bytes,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Text(
+                      'Não foi possível renderizar a imagem (${bytes.length} bytes).',
+                    ),
+                  ),
+                )
+              : Text(
+                  'Tipo: ${att.contentType.isEmpty ? 'arquivo' : att.contentType}\nTamanho: ${(bytes.length / 1024).toStringAsFixed(1)} KB',
+                ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Fechar'),
+            ),
+          ],
+        ),
+      );
+    } on MobileApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.message)),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Falha ao baixar anexo.')),
+      );
+    } finally {
+      client.dispose();
+    }
   }
 
   Future<void> _uploadAttachment(AppSession session) async {

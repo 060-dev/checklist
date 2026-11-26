@@ -1342,4 +1342,192 @@ void main() {
       expect(capturedAttachBody, contains('file'));
     });
   });
+
+  group('Expanded purchases workflows', () {
+    test('detail models and management/catalog/history/notification endpoints work', () async {
+      final detail = PurchaseRequestDetail({
+        'id': 50,
+        'number': 'REQ-050',
+        'name': 'Ração e Cerca',
+        'payment_method': 'pix',
+        'items': [
+          {
+            'id': 501,
+            'product_id': 12,
+            'product_name': 'Sal Mineral',
+            'quantity': '10',
+            'unit': 'sc',
+            'priority': 'high',
+            'purchase': {
+              'id': 701,
+              'supplier_id': 5,
+              'supplier_name': 'Agro Sul',
+              'quantity': '10',
+              'unit_price': '85.50',
+              'total_price': '855.00',
+              'is_emergency': true,
+              'emergency_reason': 'Estoque zerado',
+              'received_quantity': '4',
+              'receipts': [
+                {
+                  'id': 801,
+                  'quantity_received': '4',
+                  'received_by_name': 'João',
+                  'notes': 'Entrega parcial',
+                },
+              ],
+            },
+            'history': {
+              'purchase_count': 3,
+              'total_quantity': '30',
+              'total_spent': '2400.00',
+              'average_unit_price': '80.00',
+              'last_unit_price': '85.50',
+              'supplier_names': ['Agro Sul'],
+            },
+            'suggested_suppliers': [
+              {'name': 'Agro Sul'},
+              'Casa do Campo',
+            ],
+          },
+        ],
+        'audit': [
+          {
+            'id': 901,
+            'actor_name': 'Maria',
+            'event_type': 'status_changed',
+            'from_status': 'draft',
+            'to_status': 'submitted',
+            'message': 'Solicitação enviada',
+          },
+        ],
+      });
+
+      expect(detail.paymentMethod, 'pix');
+      expect(detail.audit, hasLength(1));
+      expect(detail.audit.first.actorName, 'Maria');
+      final item = detail.items.first;
+      expect(item.productId, 12);
+      expect(item.purchaseRecord?.isEmergency, isTrue);
+      expect(item.purchaseRecord?.receipts.first.receivedByName, 'João');
+      expect(item.history?.purchaseCount, 3);
+      expect(item.suggestedSuppliers, ['Agro Sul', 'Casa do Campo']);
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: MockClient((req) async {
+            final p = req.url.path;
+            if (req.method == 'GET' && p == '/api/mobile/v1/purchases/access-profiles') {
+              return http.Response(
+                _envelope([
+                  {'role': 'buyer', 'label': 'Comprador', 'description': 'Cotação e compra'},
+                ]),
+                200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if (req.method == 'GET' && p == '/api/mobile/v1/purchases/history') {
+              return http.Response(
+                _envelope([
+                  {
+                    'key': 'p-12',
+                    'product_id': 12,
+                    'description': 'Sal Mineral',
+                    'unit': 'sc',
+                    'purchase_count': 2,
+                    'total_quantity': '20',
+                    'total_spent': '1600.00',
+                    'average_unit_price': '80.00',
+                    'suppliers': ['Agro Sul'],
+                    'purchases': <dynamic>[],
+                  },
+                ]),
+                200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if (req.method == 'GET' && p == '/api/mobile/v1/purchases/notifications') {
+              return http.Response(
+                _envelope([
+                  {
+                    'id': 77,
+                    'kind': 'approval_due',
+                    'title': 'Aprovação pendente',
+                    'message': 'Item 501 aguarda decisão',
+                    'status': 'pending',
+                  },
+                ]),
+                200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if ((req.method == 'POST' && p == '/api/mobile/v1/purchases/products') ||
+                (req.method == 'PUT' && p == '/api/mobile/v1/purchases/products/12')) {
+              return http.Response(
+                _envelope({'id': 12, 'name': 'Sal Mineral', 'default_unit': 'sc'}),
+                req.method == 'POST' ? 201 : 200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if ((req.method == 'POST' && p == '/api/mobile/v1/purchases/suppliers') ||
+                (req.method == 'PUT' && p == '/api/mobile/v1/purchases/suppliers/5')) {
+              return http.Response(
+                _envelope({'id': 5, 'name': 'Agro Sul'}),
+                req.method == 'POST' ? 201 : 200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if (req.method == 'GET' && p == '/api/mobile/v1/purchases/approval-rules') {
+              return http.Response(
+                _envelope([
+                  {
+                    'id': 3,
+                    'name': 'Alçada 1',
+                    'min_value': '0',
+                    'mode': 'sequential',
+                    'required_approvals': 1,
+                    'approver_user_ids': [2],
+                    'sla_hours': 24,
+                  },
+                ]),
+                200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if ((req.method == 'POST' && p == '/api/mobile/v1/purchases/approval-rules') ||
+                (req.method == 'PUT' && p == '/api/mobile/v1/purchases/approval-rules/3')) {
+              return http.Response(
+                _envelope({
+                  'id': 3,
+                  'name': 'Alçada 1',
+                  'min_value': '0',
+                  'mode': 'parallel',
+                  'required_approvals': 1,
+                  'approver_user_ids': [2],
+                  'sla_hours': 12,
+                }),
+                req.method == 'POST' ? 201 : 200,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        ),
+      );
+
+      expect((await api.listPurchaseAccessProfiles()).first.role, 'buyer');
+      expect((await api.listPurchaseHistory(search: 'Sal')).first.totalSpent, '1600.00');
+      expect((await api.listScopedPurchaseNotifications(unreadOnly: true)).first.title, 'Aprovação pendente');
+      expect((await api.createProduct(payload: {'name': 'Sal Mineral', 'default_unit': 'sc'}, idempotencyKey: 'k1')).id, 12);
+      expect((await api.updateProduct(productId: 12, payload: {'name': 'Sal Mineral', 'default_unit': 'sc'}, idempotencyKey: 'k2')).name, 'Sal Mineral');
+      expect((await api.createSupplier(payload: {'name': 'Agro Sul'}, idempotencyKey: 'k3')).id, 5);
+      expect((await api.updateSupplier(supplierId: 5, payload: {'name': 'Agro Sul'}, idempotencyKey: 'k4')).name, 'Agro Sul');
+      expect((await api.listApprovalRules()).first.slaHours, 24);
+      expect((await api.createApprovalRule(payload: {'name': 'Alçada 1', 'approver_user_ids': [2]}, idempotencyKey: 'k5')).mode, 'parallel');
+      expect((await api.updateApprovalRule(ruleId: 3, payload: {'name': 'Alçada 1', 'approver_user_ids': [2]}, idempotencyKey: 'k6')).slaHours, 12);
+    });
+  });
 }

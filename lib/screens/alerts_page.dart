@@ -118,7 +118,11 @@ class _AlertsPageState extends State<AlertsPage> with WidgetsBindingObserver {
     final api = MobileApiServices(client: client);
     try {
       final alertsFuture = api.listAlerts(employeeId: employeeId);
-      final purchasesFuture = api.listPurchaseNotifications();
+      final purchasesFuture = (!session.purchaseCapabilities.isOwnScope)
+          ? api.listScopedPurchaseNotifications().catchError(
+                (_) => api.listPurchaseNotifications(),
+              )
+          : api.listPurchaseNotifications();
       
       final results = await Future.wait([alertsFuture, purchasesFuture]);
       final alerts = results[0] as List<MobileAlert>;

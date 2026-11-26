@@ -431,10 +431,10 @@ class _PurchasesPageState extends State<PurchasesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final caps = context.watch<AppSession>().purchaseCapabilities;
     return Scaffold(
       backgroundColor: Colors.transparent,
-      floatingActionButton:
-          context.watch<AppSession>().purchaseCapabilities.createRequests
+      floatingActionButton: caps.createRequests
           ? FloatingActionButton(
               onPressed: () {
                 context.push('/compras/nova');
@@ -459,9 +459,50 @@ class _PurchasesPageState extends State<PurchasesPage> {
                         AppColors.textSecondary,
                       ),
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.dashboard_outlined),
-                      onPressed: () => context.push('/compras/dashboard'),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(Icons.dashboard_outlined),
+                          onPressed: () => context.push('/compras/dashboard'),
+                        ),
+                        PopupMenuButton<String>(
+                          icon: const Icon(Icons.more_vert),
+                          onSelected: (route) => context.push(route),
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: '/compras/historico',
+                              child: Text('Histórico de compras'),
+                            ),
+                            if (caps.manageCatalogs ||
+                                caps.viewAll ||
+                                caps.manage)
+                              const PopupMenuItem(
+                                value: '/compras/produtos',
+                                child: Text('Produtos'),
+                              ),
+                            if (caps.viewSuppliers ||
+                                caps.manageCatalogs ||
+                                caps.manage)
+                              const PopupMenuItem(
+                                value: '/compras/fornecedores',
+                                child: Text('Fornecedores'),
+                              ),
+                            if (caps.configureApprovals)
+                              const PopupMenuItem(
+                                value: '/compras/regras',
+                                child: Text('Regras de aprovação'),
+                              ),
+                            if (caps.viewAll ||
+                                caps.manage ||
+                                caps.configureApprovals)
+                              const PopupMenuItem(
+                                value: '/compras/perfis',
+                                child: Text('Perfis de acesso'),
+                              ),
+                          ],
+                        ),
+                      ],
                     ),
                   ],
                 ),

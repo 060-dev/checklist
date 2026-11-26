@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import 'package:morro_do_peo/components/error_banner.dart';
 import 'package:morro_do_peo/components/responsive_body.dart';
 import 'package:morro_do_peo/models/purchase_models.dart';
+import 'package:morro_do_peo/services/local_cache_service.dart';
 import 'package:morro_do_peo/services/mobile_api_client.dart';
 import 'package:morro_do_peo/services/mobile_api_services.dart';
 import 'package:morro_do_peo/services/offline_queue_service.dart';
@@ -15,21 +16,29 @@ import 'package:morro_do_peo/utils/connectivity.dart';
 
 class _DraftItem {
   int? id;
+  int? productId;
+  String priority = 'normal';
   final TextEditingController description = TextEditingController();
   final TextEditingController quantity = TextEditingController();
   final TextEditingController unit = TextEditingController(text: 'un');
+  final TextEditingController justification = TextEditingController();
 
   void dispose() {
     description.dispose();
     quantity.dispose();
     unit.dispose();
+    justification.dispose();
   }
 
   Map<String, dynamic> toJson() => {
     if (id != null) 'id': id,
+    if (productId != null) 'product_id': productId,
     'description': description.text.trim(),
     'quantity': quantity.text.trim(),
     'unit': unit.text.trim(),
+    'priority': priority,
+    if (justification.text.trim().isNotEmpty)
+      'justification': justification.text.trim(),
   };
 }
 
@@ -46,37 +55,72 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
   bool _submitting = false;
   String? _error;
 
+  final _nameCtrl = TextEditingController();
+  final _notesCtrl = TextEditingController();
+  String _priority = 'normal';
   int? _selectedFarmId;
   int? _selectedSectorId;
   int? _selectedRequesterId;
+  List<PurchaseProduct> _products = const [];
   final List<_DraftItem> _items = [_DraftItem()]; // start with 1 empty item
 
   @override
   void initState() {
     super.initState();
     if (widget.initialDetail != null) {
-      _selectedFarmId = widget.initialDetail!.farmId;
-      _selectedSectorId = widget.initialDetail!.sectorId;
-      _selectedRequesterId = widget.initialDetail!.requesterId != 0
-          ? widget.initialDetail!.requesterId
-          : null;
+      final d = widget.initialDetail!;
+      _nameCtrl.text = d.name ?? '';
+      _notesCtrl.text = d.notes ?? '';
+      _priority = d.priority.isNotEmpty ? d.priority : 'normal';
+      _selectedFarmId = d.farmId;
+      _selectedSectorId = d.sectorId;
+      _selectedRequesterId = d.requesterId != 0 ? d.requesterId : null;
       _items.clear();
-      for (final it in widget.initialDetail!.items) {
+      for (final it in d.items) {
         final draft = _DraftItem();
         draft.id = it.id;
+        draft.productId = it.productId;
+        draft.priority = it.priority.isNotEmpty ? it.priority : 'normal';
         draft.description.text = it.productName.isNotEmpty
             ? it.productName
             : (it.description ?? '');
         draft.quantity.text = it.quantity.toString();
         draft.unit.text = it.unit;
+        draft.justification.text = it.justification ?? '';
         _items.add(draft);
       }
       if (_items.isEmpty) _items.add(_DraftItem());
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadProducts());
+  }
+
+  Future<void> _loadProducts() async {
+    final cached = await LocalCacheService.instance.getProducts();
+    if (cached != null && mounted && cached.items.isNotEmpty) {
+      setState(() => _products = cached.items);
+    }
+    if (!mounted || !Connectivity.instance.isOnline) return;
+    final session = context.read<AppSession>();
+    if (!session.hasApiConfig) return;
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    try {
+      final remote = await api.listProducts();
+      await LocalCacheService.instance.saveProducts(remote);
+      if (mounted) {
+        setState(() => _products = remote);
+      }
+    } catch (_) {
+      // Non-fatal: catalog products are optional for free-text items.
+    } finally {
+      client.dispose();
     }
   }
 
   @override
   void dispose() {
+    _nameCtrl.dispose();
+    _notesCtrl.dispose();
     for (final it in _items) {
       it.dispose();
     }
@@ -152,9 +196,12 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
     }
 
     final payload = <String, dynamic>{
+      if (_nameCtrl.text.trim().isNotEmpty) 'name': _nameCtrl.text.trim(),
+      'priority': _priority,
+      if (_notesCtrl.text.trim().isNotEmpty) 'notes': _notesCtrl.text.trim(),
       'farm_id': farmIdToSubmit,
       'territory_area_id': _selectedSectorId,
-      'submit': submitNow,
+      if (widget.initialDetail == null) 'submit': submitNow,
       'items': validItems.map((e) => e.toJson()).toList(),
       if (_selectedRequesterId != null) 'requester_id': _selectedRequesterId,
     };
@@ -193,15 +240,21 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
           context.pop(newId.isNotEmpty ? newId : true);
         }
       } on MobileApiException catch (e) {
-        setState(() {
-          _error = e.message;
-          _submitting = false;
-        });
+        if (mounted) {
+          setState(() {
+            _error = e.message;
+            _submitting = false;
+          });
+        }
       } catch (e) {
-        setState(() {
-          _error = 'Erro interno ao criar solicitação.';
-          _submitting = false;
-        });
+        if (mounted) {
+          setState(() {
+            _error = 'Erro interno ao criar solicitação.';
+            _submitting = false;
+          });
+        }
+      } finally {
+        client.dispose();
       }
     } else {
       // Offline queue logic
@@ -286,6 +339,50 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    TextField(
+                      controller: _nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nome da solicitação (opcional)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    DropdownButtonFormField<String>(
+                      initialValue: _priority,
+                      decoration: const InputDecoration(
+                        labelText: 'Prioridade da solicitação',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'low', child: Text('Baixa')),
+                        DropdownMenuItem(
+                          value: 'normal',
+                          child: Text('Padrão'),
+                        ),
+                        DropdownMenuItem(value: 'high', child: Text('Alta')),
+                        DropdownMenuItem(
+                          value: 'urgent',
+                          child: Text('Urgente'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'critical',
+                          child: Text('Crítica'),
+                        ),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _priority = v ?? 'normal'),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextField(
+                      controller: _notesCtrl,
+                      minLines: 2,
+                      maxLines: 4,
+                      decoration: const InputDecoration(
+                        labelText: 'Observações (opcional)',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
                     if (ctx?.capabilities.createForOthers == true &&
                         (ctx?.users.isNotEmpty ?? false)) ...[
                       DropdownButtonFormField<int>(
@@ -403,6 +500,51 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
                                 ],
                               ),
                               const SizedBox(height: AppSpacing.sm),
+                              if (_products.isNotEmpty) ...[
+                                DropdownButtonFormField<int?>(
+                                  key: ValueKey('prod-$i-${item.productId}'),
+                                  initialValue: item.productId,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Produto do catálogo (opcional)',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem<int?>(
+                                      value: null,
+                                      child: Text('Item livre'),
+                                    ),
+                                    ..._products.map(
+                                      (p) => DropdownMenuItem<int?>(
+                                        value: p.id,
+                                        child: Text(
+                                          p.name,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  onChanged: (val) {
+                                    setState(() {
+                                      item.productId = val;
+                                      if (val != null) {
+                                        final prod = _products
+                                            .where((p) => p.id == val)
+                                            .firstOrNull;
+                                        if (prod != null) {
+                                          if (item.description.text
+                                              .trim()
+                                              .isEmpty) {
+                                            item.description.text = prod.name;
+                                          }
+                                          item.unit.text = prod.defaultUnit;
+                                        }
+                                      }
+                                    });
+                                  },
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                              ],
                               TextField(
                                 controller: item.description,
                                 textCapitalization:
@@ -439,6 +581,49 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
                                     ),
                                   ),
                                 ],
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              DropdownButtonFormField<String>(
+                                initialValue: item.priority,
+                                decoration: const InputDecoration(
+                                  labelText: 'Prioridade do item',
+                                  border: OutlineInputBorder(),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'low',
+                                    child: Text('Baixa'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'normal',
+                                    child: Text('Padrão'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'high',
+                                    child: Text('Alta'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'urgent',
+                                    child: Text('Urgente'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'critical',
+                                    child: Text('Crítica'),
+                                  ),
+                                ],
+                                onChanged: (v) => setState(
+                                  () => item.priority = v ?? 'normal',
+                                ),
+                              ),
+                              const SizedBox(height: AppSpacing.sm),
+                              TextField(
+                                controller: item.justification,
+                                minLines: 1,
+                                maxLines: 3,
+                                decoration: const InputDecoration(
+                                  labelText: 'Justificativa (opcional)',
+                                  border: OutlineInputBorder(),
+                                ),
                               ),
                             ],
                           ),

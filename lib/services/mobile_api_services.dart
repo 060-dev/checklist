@@ -1291,4 +1291,148 @@ class MobileApiServices {
       decodeData: (_) {},
     );
   }
+
+  Future<List<PurchaseAccessProfile>> listPurchaseAccessProfiles() async {
+    final env = await client.getJson<List<dynamic>>(
+      path: '/purchases/access-profiles',
+      decodeData: _extractArrayData,
+    );
+    return (env.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((e) => PurchaseAccessProfile.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<List<PurchaseHistoryItem>> listPurchaseHistory({
+    String? search,
+    String? dateFrom,
+    String? dateTo,
+  }) async {
+    final query = <String, String>{
+      if ((search ?? '').trim().isNotEmpty) 'search': search!.trim(),
+      if ((dateFrom ?? '').trim().isNotEmpty) 'date_from': dateFrom!.trim(),
+      if ((dateTo ?? '').trim().isNotEmpty) 'date_to': dateTo!.trim(),
+    };
+    final env = await client.getJson<List<dynamic>>(
+      path: '/purchases/history',
+      query: query.isEmpty ? null : query,
+      decodeData: _extractArrayData,
+    );
+    return (env.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((e) => PurchaseHistoryItem(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<List<PurchaseNotification>> listScopedPurchaseNotifications({
+    bool unreadOnly = false,
+  }) async {
+    final env = await client.getJson<List<dynamic>>(
+      path: '/purchases/notifications',
+      query: unreadOnly ? const {'unread_only': 'true'} : null,
+      decodeData: _extractArrayData,
+    );
+    return (env.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((e) => PurchaseNotification.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<PurchaseProduct> createProduct({
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.postJson<Map<String, dynamic>>(
+      path: '/purchases/products',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return PurchaseProduct.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<PurchaseProduct> updateProduct({
+    required int productId,
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/purchases/products/$productId',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return PurchaseProduct.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<Supplier> createSupplier({
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.postJson<Map<String, dynamic>>(
+      path: '/purchases/suppliers',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return Supplier(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<Supplier> updateSupplier({
+    required int supplierId,
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/purchases/suppliers/$supplierId',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return Supplier(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<List<PurchaseApprovalRule>> listApprovalRules() async {
+    final env = await client.getJson<List<dynamic>>(
+      path: '/purchases/approval-rules',
+      decodeData: _extractArrayData,
+    );
+    return (env.data ?? const <dynamic>[])
+        .whereType<Map>()
+        .map((e) => PurchaseApprovalRule(e.cast<String, dynamic>()))
+        .toList();
+  }
+
+  Future<PurchaseApprovalRule> createApprovalRule({
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.postJson<Map<String, dynamic>>(
+      path: '/purchases/approval-rules',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return PurchaseApprovalRule(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<PurchaseApprovalRule> updateApprovalRule({
+    required int ruleId,
+    required Map<String, dynamic> payload,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/purchases/approval-rules/$ruleId',
+      body: payload,
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return PurchaseApprovalRule(env.data ?? const <String, dynamic>{});
+  }
 }

@@ -11,6 +11,7 @@ import 'package:morro_do_peo/screens/create_occurrence_page.dart';
 import 'package:morro_do_peo/screens/create_purchase_page.dart';
 import 'package:morro_do_peo/screens/purchase_detail_page.dart';
 import 'package:morro_do_peo/screens/purchase_dashboard_page.dart';
+import 'package:morro_do_peo/screens/purchase_management_pages.dart';
 import 'package:morro_do_peo/state/app_session.dart';
 
 class AppRouter {
@@ -111,6 +112,46 @@ class AppRouter {
         ),
       ),
       GoRoute(
+        path: AppRoutes.apiPurchaseHistory,
+        name: 'apiPurchaseHistory',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          child: const PurchaseHistoryPage(),
+          transitionsBuilder: _slideTransition,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.apiPurchaseProducts,
+        name: 'apiPurchaseProducts',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          child: const PurchaseProductsPage(),
+          transitionsBuilder: _slideTransition,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.apiPurchaseSuppliers,
+        name: 'apiPurchaseSuppliers',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          child: const PurchaseSuppliersPage(),
+          transitionsBuilder: _slideTransition,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.apiPurchaseRules,
+        name: 'apiPurchaseRules',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          child: const PurchaseApprovalRulesPage(),
+          transitionsBuilder: _slideTransition,
+        ),
+      ),
+      GoRoute(
+        path: AppRoutes.apiPurchaseProfiles,
+        name: 'apiPurchaseProfiles',
+        pageBuilder: (context, state) => CustomTransitionPage(
+          child: const PurchaseAccessProfilesPage(),
+          transitionsBuilder: _slideTransition,
+        ),
+      ),
+      GoRoute(
         path: AppRoutes.apiPurchaseDetail,
         name: 'apiPurchaseDetail',
         pageBuilder: (context, state) {
@@ -152,6 +193,11 @@ class AppRoutes {
   static const String apiOccurrenceNew = '/api/occurrences/new';
 
   static const String apiPurchaseDashboard = '/compras/dashboard';
+  static const String apiPurchaseHistory = '/compras/historico';
+  static const String apiPurchaseProducts = '/compras/produtos';
+  static const String apiPurchaseSuppliers = '/compras/fornecedores';
+  static const String apiPurchaseRules = '/compras/regras';
+  static const String apiPurchaseProfiles = '/compras/perfis';
   static const String apiPurchaseNew = '/compras/nova';
   static const String apiPurchaseDetail = '/compras/:purchaseId';
 }
