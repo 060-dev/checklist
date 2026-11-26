@@ -903,4 +903,77 @@ void main() {
       expect(territories.scopes.first.canManage, isTrue);
     });
   });
+
+  group('Floating checklists', () {
+    test('listFloatingChecklists and startFloatingChecklist match OpenAPI spec', () async {
+      final mock = MockClient((req) async {
+        if (req.url.path.endsWith('/me/floating-checklists')) {
+          return http.Response(
+            _envelope([
+              {
+                'id': 14,
+                'code': 'CHK-AV-01',
+                'title': 'Inspeção de Cocho',
+                'description': 'Verificação rápida',
+                'is_floating': true,
+                'category': 'operational',
+                'questions': [
+                  {'id': 'q1', 'text': 'Limpo?', 'audioText': 'Limpo?', 'answerType': 'simNao'},
+                ],
+                'requires_boolean': false,
+                'requires_photo': true,
+                'requires_audio': false,
+                'is_active': true,
+              },
+            ]),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/me/floating-checklists/14/start')) {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['location'], 'Curral 2');
+          return http.Response(
+            _envelope({
+              'execution_id': 901,
+              'assignment_id': 0,
+              'checklist_id': 14,
+              'is_floating': true,
+              'employee_id': 3,
+              'title': 'Inspeção de Cocho',
+              'location': 'Curral 2',
+              'status': 'in_progress',
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(_envelope(null), 404);
+      });
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: mock,
+        ),
+      );
+
+      final list = await api.listFloatingChecklists();
+      expect(list, hasLength(1));
+      expect(list.first.id, 14);
+      expect(list.first.questionCount, 1);
+      expect(list.first.requiresPhoto, isTrue);
+
+      final exec = await api.startFloatingChecklist(
+        checklistId: '14',
+        location: 'Curral 2',
+        idempotencyKey: 'idem-float-1',
+      );
+      expect(exec.executionId, '901');
+      expect(exec.isFloating, isTrue);
+      expect(exec.location, 'Curral 2');
+    });
+  });
 }

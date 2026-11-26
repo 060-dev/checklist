@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'package:morro_do_peo/components/error_banner.dart';
 import 'package:morro_do_peo/components/responsive_body.dart';
@@ -132,6 +133,151 @@ class _TodayPageState extends State<TodayPage> {
     }
   }
 
+  Future<void> _openFloatingChecklistsSheet() async {
+    final session = context.read<AppSession>();
+    if (!session.hasApiConfig) return;
+
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    List<FloatingChecklistTemplate> templates;
+    try {
+      templates = await api.listFloatingChecklists();
+    } catch (e) {
+      client.dispose();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erro ao carregar checklists avulsos: $e')),
+      );
+      return;
+    }
+
+    if (!mounted) {
+      client.dispose();
+      return;
+    }
+
+    if (templates.isEmpty) {
+      client.dispose();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nenhum checklist avulso disponível.')),
+      );
+      return;
+    }
+
+    final locationCtrl = TextEditingController();
+    FloatingChecklistTemplate? selected = templates.first;
+    var starting = false;
+
+    final startedExecution = await showModalBottomSheet<ExecutionSummary>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                AppSpacing.lg,
+                AppSpacing.lg,
+                AppSpacing.lg,
+                MediaQuery.viewInsetsOf(sheetCtx).bottom + AppSpacing.lg,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Iniciar checklist avulso',
+                    style: Theme.of(sheetCtx).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  DropdownButtonFormField<int>(
+                    isExpanded: true,
+                    initialValue: selected?.id,
+                    decoration: const InputDecoration(labelText: 'Checklist'),
+                    items: templates
+                        .map(
+                          (t) => DropdownMenuItem<int>(
+                            value: t.id,
+                            child: Text(t.title, overflow: TextOverflow.ellipsis),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: starting
+                        ? null
+                        : (val) {
+                            setSheetState(() {
+                              selected = templates
+                                  .where((t) => t.id == val)
+                                  .firstOrNull;
+                            });
+                          },
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  TextField(
+                    controller: locationCtrl,
+                    enabled: !starting,
+                    decoration: const InputDecoration(
+                      labelText: 'Local (opcional)',
+                      hintText: 'Ex: Curral 2',
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  FilledButton.icon(
+                    onPressed: (starting || selected == null)
+                        ? null
+                        : () async {
+                            setSheetState(() => starting = true);
+                            try {
+                              final exec = await api.startFloatingChecklist(
+                                checklistId: selected!.id.toString(),
+                                location: locationCtrl.text.trim(),
+                                idempotencyKey: const Uuid().v4(),
+                              );
+                              if (!sheetCtx.mounted) return;
+                              Navigator.pop(sheetCtx, exec);
+                            } catch (e) {
+                              if (!sheetCtx.mounted) return;
+                              setSheetState(() => starting = false);
+                              ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                SnackBar(
+                                  content: Text('Erro ao iniciar: $e'),
+                                ),
+                              );
+                            }
+                          },
+                    icon: starting
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.play_arrow),
+                    label: const Text('Iniciar agora'),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    locationCtrl.dispose();
+    client.dispose();
+
+    if (startedExecution != null && mounted) {
+      final res = await context.push(
+        '/api/executions/${startedExecution.executionId}',
+      );
+      if (res == true) await _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -143,6 +289,16 @@ class _TodayPageState extends State<TodayPage> {
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: _openFloatingChecklistsSheet,
+                        icon: const Icon(Icons.add_task_rounded, size: 18),
+                        label: const Text('Checklist avulso'),
+                      ),
+                    ],
+                  ),
                   if ((_error ?? '').trim().isNotEmpty) ...[
                     ErrorBanner(message: _error!, onRetry: _load),
                     const SizedBox(height: AppSpacing.md),

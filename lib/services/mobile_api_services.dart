@@ -66,6 +66,42 @@ class MobileApiServices {
     return MobileTerritoryData.fromJson(env.data ?? const <String, dynamic>{});
   }
 
+  Future<List<FloatingChecklistTemplate>> listFloatingChecklists() async {
+    final env = await client.getJson<List<dynamic>>(
+      path: '/me/floating-checklists',
+      decodeData: _extractArrayData,
+    );
+    final items = <FloatingChecklistTemplate>[];
+    for (final it in env.data ?? const <dynamic>[]) {
+      if (it is Map<String, dynamic>) {
+        items.add(FloatingChecklistTemplate.fromJson(it));
+      } else if (it is Map) {
+        items.add(
+          FloatingChecklistTemplate.fromJson(it.cast<String, dynamic>()),
+        );
+      }
+    }
+    return items;
+  }
+
+  Future<ExecutionSummary> startFloatingChecklist({
+    required String checklistId,
+    String? location,
+    required String idempotencyKey,
+  }) async {
+    final loc = (location ?? '').trim();
+    final env = await client.postJson<Map<String, dynamic>>(
+      path: '/me/floating-checklists/$checklistId/start',
+      body: <String, dynamic>{
+        if (loc.isNotEmpty) 'location': loc,
+      },
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ExecutionSummary.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
   Future<Operator?> validateEmployeeCode(String code) async {
     final tempClient = MobileApiClient(
       apiBaseUrl: client.apiBaseUrl,

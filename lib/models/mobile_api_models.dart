@@ -268,6 +268,61 @@ class MobileTerritoryData {
 }
 
 @immutable
+class FloatingChecklistTemplate {
+  final int id;
+  final String? code;
+  final String title;
+  final String? description;
+  final String? instructions;
+  final String? areaId;
+  final String? areaTitle;
+  final String category;
+  final bool isFloating;
+  final int questionCount;
+  final bool requiresBoolean;
+  final bool requiresPhoto;
+  final bool requiresAudio;
+  final bool isActive;
+
+  const FloatingChecklistTemplate({
+    required this.id,
+    this.code,
+    required this.title,
+    this.description,
+    this.instructions,
+    this.areaId,
+    this.areaTitle,
+    this.category = 'operational',
+    this.isFloating = true,
+    this.questionCount = 0,
+    this.requiresBoolean = false,
+    this.requiresPhoto = false,
+    this.requiresAudio = false,
+    this.isActive = true,
+  });
+
+  factory FloatingChecklistTemplate.fromJson(Map<String, dynamic> json) =>
+      FloatingChecklistTemplate(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        code: json['code'] as String?,
+        title: (json['title'] as String?) ?? '',
+        description: json['description'] as String?,
+        instructions: json['instructions'] as String?,
+        areaId: json['area_id'] as String?,
+        areaTitle: json['area_title'] as String?,
+        category: (json['category'] as String?) ?? 'operational',
+        isFloating: json['is_floating'] == true,
+        questionCount: (json['questions'] is List)
+            ? (json['questions'] as List).length
+            : 0,
+        requiresBoolean: json['requires_boolean'] == true,
+        requiresPhoto: json['requires_photo'] == true,
+        requiresAudio: json['requires_audio'] == true,
+        isActive: (json['is_active'] as bool?) ?? true,
+      );
+}
+
+@immutable
 class PaginatedResult<T> {
   final List<T> items;
   final int page;
