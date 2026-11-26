@@ -25,14 +25,51 @@ class _ActivationPageState extends State<ActivationPage> {
   );
 
   bool _manualMode = false;
+  bool _emailLoginMode = false;
   bool _submitting = false;
   String _pin = '';
   String? _errorText;
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
 
   @override
   void dispose() {
     _controller.dispose();
+    _emailController.dispose();
+    _passwordController.dispose();
     super.dispose();
+  }
+
+  Future<void> _submitEmailLogin() async {
+    if (_submitting) return;
+    final email = _emailController.text.trim();
+    final password = _passwordController.text;
+    if (email.isEmpty || password.isEmpty) {
+      setState(() => _errorText = 'Informe e-mail e senha.');
+      return;
+    }
+
+    setState(() {
+      _submitting = true;
+      _errorText = null;
+    });
+
+    final session = context.read<AppSession>();
+    final err = await session.loginWithEmailPassword(email, password);
+    if (!mounted) return;
+
+    if (err == null) {
+      HapticFeedback.mediumImpact();
+      unawaited(TtsService.instance.speak('Aplicativo ativado com sucesso.'));
+      context.go('/api');
+      return;
+    }
+
+    HapticFeedback.heavyImpact();
+    setState(() {
+      _submitting = false;
+      _errorText = err;
+    });
   }
 
   Future<void> _submit(String rawInput) async {
@@ -88,6 +125,16 @@ class _ActivationPageState extends State<ActivationPage> {
   void _toggleManualMode() {
     setState(() {
       _manualMode = !_manualMode;
+      _emailLoginMode = false;
+      _errorText = null;
+      _pin = '';
+    });
+  }
+
+  void _toggleEmailLoginMode() {
+    setState(() {
+      _emailLoginMode = !_emailLoginMode;
+      _manualMode = false;
       _errorText = null;
       _pin = '';
     });
@@ -112,9 +159,11 @@ class _ActivationPageState extends State<ActivationPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                _manualMode
-                    ? 'Digite o código de 5 dígitos'
-                    : 'Aponte a câmera para o QR Code da fazenda',
+                _emailLoginMode
+                    ? 'Entrar com e-mail e senha'
+                    : (_manualMode
+                        ? 'Digite o código de 5 dígitos'
+                        : 'Aponte a câmera para o QR Code da fazenda'),
                 textAlign: TextAlign.center,
                 style: theme.textTheme.headlineSmall?.copyWith(
                   fontWeight: FontWeight.w900,
@@ -122,21 +171,92 @@ class _ActivationPageState extends State<ActivationPage> {
               ),
               const SizedBox(height: AppSpacing.lg),
               Expanded(
-                child: _manualMode ? _buildManualEntry() : _buildScanner(),
+                child: _emailLoginMode
+                    ? _buildEmailLogin()
+                    : (_manualMode ? _buildManualEntry() : _buildScanner()),
               ),
               const SizedBox(height: AppSpacing.md),
               if (_errorText != null) ...[
                 _ErrorBanner(message: _errorText!),
                 const SizedBox(height: AppSpacing.md),
               ],
+              if (!_emailLoginMode)
+                TextButton.icon(
+                  onPressed: _submitting ? null : _toggleManualMode,
+                  icon: Icon(_manualMode ? Icons.qr_code_scanner : Icons.dialpad),
+                  label: Text(
+                    _manualMode ? 'Usar câmera' : 'Digitar código manualmente',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
               TextButton.icon(
-                onPressed: _submitting ? null : _toggleManualMode,
-                icon: Icon(_manualMode ? Icons.qr_code_scanner : Icons.dialpad),
+                onPressed: _submitting ? null : _toggleEmailLoginMode,
+                icon: Icon(
+                  _emailLoginMode ? Icons.qr_code_scanner : Icons.email_outlined,
+                ),
                 label: Text(
-                  _manualMode ? 'Usar câmera' : 'Digitar código manualmente',
+                  _emailLoginMode
+                      ? 'Voltar para QR Code / PIN'
+                      : 'Entrar com e-mail e senha',
                   style: theme.textTheme.titleSmall?.copyWith(
                     fontWeight: FontWeight.w800,
                   ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmailLogin() {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _emailController,
+                enabled: !_submitting,
+                keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                decoration: const InputDecoration(
+                  labelText: 'E-mail',
+                  prefixIcon: Icon(Icons.email_outlined),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextField(
+                controller: _passwordController,
+                enabled: !_submitting,
+                obscureText: true,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _submitEmailLogin(),
+                decoration: const InputDecoration(
+                  labelText: 'Senha',
+                  prefixIcon: Icon(Icons.lock_outline),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              SizedBox(
+                height: 54,
+                child: FilledButton(
+                  onPressed: _submitting ? null : _submitEmailLogin,
+                  child: _submitting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text('Entrar'),
                 ),
               ),
             ],

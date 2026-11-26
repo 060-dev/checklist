@@ -1,4 +1,271 @@
 import 'package:flutter/foundation.dart';
+import 'package:morro_do_peo/models/operator.dart';
+
+@immutable
+class MobileAuthTokens {
+  final String accessToken;
+  final String refreshToken;
+  final String tokenType;
+  final int expiresIn;
+  final int refreshExpiresIn;
+  final Operator user;
+  final Map<String, dynamic> rawUser;
+
+  const MobileAuthTokens({
+    required this.accessToken,
+    required this.refreshToken,
+    this.tokenType = 'bearer',
+    required this.expiresIn,
+    required this.refreshExpiresIn,
+    required this.user,
+    this.rawUser = const {},
+  });
+
+  factory MobileAuthTokens.fromJson(Map<String, dynamic> json) {
+    final userMap = (json['user'] is Map)
+        ? (json['user'] as Map).cast<String, dynamic>()
+        : const <String, dynamic>{};
+    return MobileAuthTokens(
+      accessToken: (json['access_token'] as String?) ?? '',
+      refreshToken: (json['refresh_token'] as String?) ?? '',
+      tokenType: (json['token_type'] as String?) ?? 'bearer',
+      expiresIn: (json['expires_in'] as num?)?.toInt() ?? 0,
+      refreshExpiresIn: (json['refresh_expires_in'] as num?)?.toInt() ?? 0,
+      user: Operator.fromUserRead(userMap),
+      rawUser: userMap,
+    );
+  }
+}
+
+@immutable
+class MobileProfileDetail {
+  final int id;
+  final String name;
+  final String role;
+  final String? phone;
+  final int activeChecklists;
+  final int openExecutions;
+  final int openOccurrences;
+
+  const MobileProfileDetail({
+    required this.id,
+    required this.name,
+    required this.role,
+    this.phone,
+    this.activeChecklists = 0,
+    this.openExecutions = 0,
+    this.openOccurrences = 0,
+  });
+
+  factory MobileProfileDetail.fromJson(Map<String, dynamic> json) =>
+      MobileProfileDetail(
+        id: (json['id'] as num?)?.toInt() ?? 0,
+        name: (json['name'] as String?) ?? '',
+        role: (json['role'] as String?) ?? 'colaborador',
+        phone: json['phone'] as String?,
+        activeChecklists: (json['active_checklists'] as num?)?.toInt() ?? 0,
+        openExecutions: (json['open_executions'] as num?)?.toInt() ?? 0,
+        openOccurrences: (json['open_occurrences'] as num?)?.toInt() ?? 0,
+      );
+
+  Operator toOperator() => Operator(
+    id: id.toString(),
+    farmId: 'morro-do-peao',
+    name: name,
+    active: true,
+    role: role,
+    phone: phone,
+  );
+}
+
+@immutable
+class TerritoryPlot {
+  final int id;
+  final int farmId;
+  final int? areaId;
+  final String name;
+  final String? description;
+  final bool isActive;
+
+  const TerritoryPlot({
+    required this.id,
+    required this.farmId,
+    this.areaId,
+    required this.name,
+    this.description,
+    this.isActive = true,
+  });
+
+  factory TerritoryPlot.fromJson(Map<String, dynamic> json) => TerritoryPlot(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    farmId: (json['farm_id'] as num?)?.toInt() ?? 0,
+    areaId: (json['area_id'] as num?)?.toInt(),
+    name: (json['name'] as String?) ?? '',
+    description: json['description'] as String?,
+    isActive: (json['is_active'] as bool?) ?? true,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'farm_id': farmId,
+    if (areaId != null) 'area_id': areaId,
+    'name': name,
+    if (description != null) 'description': description,
+    'is_active': isActive,
+  };
+}
+
+@immutable
+class TerritoryArea {
+  final int id;
+  final int farmId;
+  final String name;
+  final String? description;
+  final bool isActive;
+  final List<TerritoryPlot> plots;
+
+  const TerritoryArea({
+    required this.id,
+    required this.farmId,
+    required this.name,
+    this.description,
+    this.isActive = true,
+    this.plots = const [],
+  });
+
+  factory TerritoryArea.fromJson(Map<String, dynamic> json) => TerritoryArea(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    farmId: (json['farm_id'] as num?)?.toInt() ?? 0,
+    name: (json['name'] as String?) ?? '',
+    description: json['description'] as String?,
+    isActive: (json['is_active'] as bool?) ?? true,
+    plots: (json['plots'] is List)
+        ? (json['plots'] as List)
+              .whereType<Map>()
+              .map((e) => TerritoryPlot.fromJson(e.cast<String, dynamic>()))
+              .toList()
+        : const [],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'farm_id': farmId,
+    'name': name,
+    if (description != null) 'description': description,
+    'is_active': isActive,
+    'plots': plots.map((e) => e.toJson()).toList(),
+  };
+}
+
+@immutable
+class TerritoryFarm {
+  final int id;
+  final String name;
+  final String? description;
+  final bool isActive;
+  final List<TerritoryArea> areas;
+  final List<TerritoryPlot> plots;
+
+  const TerritoryFarm({
+    required this.id,
+    required this.name,
+    this.description,
+    this.isActive = true,
+    this.areas = const [],
+    this.plots = const [],
+  });
+
+  factory TerritoryFarm.fromJson(Map<String, dynamic> json) => TerritoryFarm(
+    id: (json['id'] as num?)?.toInt() ?? 0,
+    name: (json['name'] as String?) ?? '',
+    description: json['description'] as String?,
+    isActive: (json['is_active'] as bool?) ?? true,
+    areas: (json['areas'] is List)
+        ? (json['areas'] as List)
+              .whereType<Map>()
+              .map((e) => TerritoryArea.fromJson(e.cast<String, dynamic>()))
+              .toList()
+        : const [],
+    plots: (json['plots'] is List)
+        ? (json['plots'] as List)
+              .whereType<Map>()
+              .map((e) => TerritoryPlot.fromJson(e.cast<String, dynamic>()))
+              .toList()
+        : const [],
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (description != null) 'description': description,
+    'is_active': isActive,
+    'areas': areas.map((e) => e.toJson()).toList(),
+    'plots': plots.map((e) => e.toJson()).toList(),
+  };
+}
+
+@immutable
+class TerritoryScope {
+  final int farmId;
+  final int? territoryAreaId;
+  final int? plotId;
+  final bool canManage;
+
+  const TerritoryScope({
+    required this.farmId,
+    this.territoryAreaId,
+    this.plotId,
+    this.canManage = false,
+  });
+
+  factory TerritoryScope.fromJson(Map<String, dynamic> json) => TerritoryScope(
+    farmId: (json['farm_id'] as num?)?.toInt() ?? 0,
+    territoryAreaId: (json['territory_area_id'] as num?)?.toInt(),
+    plotId: (json['plot_id'] as num?)?.toInt(),
+    canManage: json['can_manage'] == true,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'farm_id': farmId,
+    if (territoryAreaId != null) 'territory_area_id': territoryAreaId,
+    if (plotId != null) 'plot_id': plotId,
+    'can_manage': canManage,
+  };
+}
+
+@immutable
+class MobileTerritoryData {
+  final List<TerritoryFarm> farms;
+  final List<TerritoryScope> scopes;
+
+  const MobileTerritoryData({
+    this.farms = const [],
+    this.scopes = const [],
+  });
+
+  factory MobileTerritoryData.fromJson(Map<String, dynamic> json) =>
+      MobileTerritoryData(
+        farms: (json['farms'] is List)
+            ? (json['farms'] as List)
+                  .whereType<Map>()
+                  .map((e) => TerritoryFarm.fromJson(e.cast<String, dynamic>()))
+                  .toList()
+            : const [],
+        scopes: (json['scopes'] is List)
+            ? (json['scopes'] as List)
+                  .whereType<Map>()
+                  .map(
+                    (e) => TerritoryScope.fromJson(e.cast<String, dynamic>()),
+                  )
+                  .toList()
+            : const [],
+      );
+
+  Map<String, dynamic> toJson() => {
+    'farms': farms.map((e) => e.toJson()).toList(),
+    'scopes': scopes.map((e) => e.toJson()).toList(),
+  };
+}
 
 @immutable
 class PaginatedResult<T> {

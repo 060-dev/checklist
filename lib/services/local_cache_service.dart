@@ -37,6 +37,7 @@ class LocalCacheService {
       'cache_occurrences_v1_$employeeId';
       
   static const String _purchaseContextKey = 'cache_purchase_context_v1';
+  static const String _territoriesKey = 'cache_territories_v1';
   static const String _productsKey = 'cache_products_v1';
   static String _purchasesKey(String employeeId) =>
       'cache_purchases_v1_$employeeId';
@@ -205,6 +206,20 @@ class LocalCacheService {
 
   Future<void> savePurchaseContext(PurchaseContext context) =>
       _writeEntry(_purchaseContextKey, context.toJson());
+
+  Future<void> saveTerritories(MobileTerritoryData territories) =>
+      _writeEntry(_territoriesKey, territories.toJson());
+
+  Future<(DateTime, MobileTerritoryData)?> getTerritories() async {
+    final entry = await _readEntry(_territoriesKey);
+    if (entry == null) return null;
+    final (updatedAt, data) = entry;
+    if (data is! Map) return null;
+    return (
+      updatedAt,
+      MobileTerritoryData.fromJson(data.cast<String, dynamic>()),
+    );
+  }
 
   Future<(DateTime, PurchaseContext)?> getPurchaseContext() async {
     final entry = await _readEntry(_purchaseContextKey);

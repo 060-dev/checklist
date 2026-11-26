@@ -47,12 +47,8 @@ Future<void> sendQueuedMutation(
   PendingQueueItem item,
   AppSession session,
 ) async {
-  final client = MobileApiClient(
-    apiBaseUrl: session.apiBaseUrl.trim(),
-    apiKey: session.apiKey.trim(),
-    employeeCode: item.employeeCode ?? session.employeeCode,
-    requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
+  final client = session.createApiClient(
+    employeeCodeOverride: item.employeeCode ?? session.employeeCode,
   );
   try {
     if (item.mediaItems.isNotEmpty) {

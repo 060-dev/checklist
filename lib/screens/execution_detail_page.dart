@@ -112,13 +112,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     try {
       final ok = await PrivateAudioPlayer.instance.play(
         client: client,
@@ -142,13 +136,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         if (mounted) setState(() => _error = 'Sem acesso configurado.');
         return;
       }
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-        uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       try {
         final ok = await PrivateAudioPlayer.instance.play(
           client: client,
@@ -201,13 +189,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final detail = await api.getExecutionDetail(
@@ -353,13 +335,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
 
     var networkFailure = !Connectivity.instance.isOnline;
     if (!networkFailure) {
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-        uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
       try {
         final key = const Uuid().v4();
@@ -874,12 +850,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
 
   Future<void> _showReferenceAsset(String assetId) async {
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     showDialog(
       context: context,

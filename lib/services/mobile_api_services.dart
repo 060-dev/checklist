@@ -12,6 +12,60 @@ class MobileApiServices {
   final MobileApiClient client;
   const MobileApiServices({required this.client});
 
+  Future<MobileAuthTokens> mobileLogin({
+    required String origin,
+    required String email,
+    required String password,
+  }) async {
+    final base = origin.endsWith('/')
+        ? origin.substring(0, origin.length - 1)
+        : origin;
+    return client.postRawJson<MobileAuthTokens>(
+      uri: Uri.parse('$base/auth/mobile/login'),
+      body: <String, dynamic>{
+        'email': email.trim(),
+        'password': password,
+      },
+      decode: (json) => MobileAuthTokens.fromJson(
+        (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      ),
+    );
+  }
+
+  Future<MobileAuthTokens> mobileRefresh({
+    required String origin,
+    required String refreshToken,
+  }) async {
+    final base = origin.endsWith('/')
+        ? origin.substring(0, origin.length - 1)
+        : origin;
+    return client.postRawJson<MobileAuthTokens>(
+      uri: Uri.parse('$base/auth/mobile/refresh'),
+      body: <String, dynamic>{'refresh_token': refreshToken},
+      decode: (json) => MobileAuthTokens.fromJson(
+        (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      ),
+    );
+  }
+
+  Future<MobileProfileDetail> getMe() async {
+    final env = await client.getJson<Map<String, dynamic>>(
+      path: '/me',
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return MobileProfileDetail.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<MobileTerritoryData> getMyTerritories() async {
+    final env = await client.getJson<Map<String, dynamic>>(
+      path: '/me/territories',
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return MobileTerritoryData.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
   Future<Operator?> validateEmployeeCode(String code) async {
     final tempClient = MobileApiClient(
       apiBaseUrl: client.apiBaseUrl,
@@ -22,6 +76,13 @@ class MobileApiServices {
     );
 
     try {
+      final tempApi = MobileApiServices(client: tempClient);
+      try {
+        final me = await tempApi.getMe();
+        if (me.id > 0) return me.toOperator();
+      } catch (_) {
+        // Fallback to /employees when /me is unavailable.
+      }
       final env = await tempClient.getJson<Map<String, dynamic>>(
         path: '/employees',
         decodeData: (json) =>

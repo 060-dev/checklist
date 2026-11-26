@@ -57,12 +57,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
     }
 
     final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     try {
@@ -323,14 +318,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                 } else if (val == 'submit') {
                   final isOnline = Connectivity.instance.isOnline;
                   if (isOnline) {
-                    final client = MobileApiClient(
-                      apiBaseUrl: session.apiBaseUrl.trim(),
-                      apiKey: session.apiKey.trim(),
-                      employeeCode: session.employeeCode,
-                      requestTimeout: Duration(
-                        seconds: session.requestTimeoutSeconds,
-                      ),
-                    );
+                    final client = session.createApiClient();
                     final api = MobileApiServices(client: client);
                     try {
                       showDialog(
@@ -788,12 +776,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
         filename: image.name,
       );
 
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
 
       await api.uploadPurchaseAttachment(
@@ -938,12 +921,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
     }
 
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     try {
@@ -976,11 +954,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
 
   Future<void> _showQuoteDialog(PurchaseItem item) async {
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl,
-      apiKey: session.apiKey,
-      employeeCode: session.employeeCode ?? '',
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     showDialog(
@@ -1134,11 +1108,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
 
   Future<void> _selectQuote(PurchaseItem item, PurchaseItemQuote quote) async {
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl,
-      apiKey: session.apiKey,
-      employeeCode: session.employeeCode ?? '',
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     showDialog(
@@ -1175,11 +1145,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
 
   Future<void> _requestApproval(PurchaseItem item) async {
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl,
-      apiKey: session.apiKey,
-      employeeCode: session.employeeCode ?? '',
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     showDialog(
@@ -1297,11 +1263,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                   onPressed: () async {
                     Navigator.pop(context);
                     final session = context.read<AppSession>();
-                    final client = MobileApiClient(
-                      apiBaseUrl: session.apiBaseUrl,
-                      apiKey: session.apiKey,
-                      employeeCode: session.employeeCode ?? '',
-                    );
+                    final client = session.createApiClient();
                     final api = MobileApiServices(client: client);
 
                     showDialog(
@@ -1352,11 +1314,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
 
   Future<void> _showPurchaseDialog(PurchaseItem item) async {
     final session = context.read<AppSession>();
-    final loadClient = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl,
-      apiKey: session.apiKey,
-      employeeCode: session.employeeCode ?? '',
-    );
+    final loadClient = session.createApiClient();
     final loadApi = MobileApiServices(client: loadClient);
 
     showDialog(
@@ -1534,11 +1492,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                     }
 
                     Navigator.pop(context);
-                    final client = MobileApiClient(
-                      apiBaseUrl: session.apiBaseUrl,
-                      apiKey: session.apiKey,
-                      employeeCode: session.employeeCode ?? '',
-                    );
+                    final client = session.createApiClient();
                     final api = MobileApiServices(client: client);
 
                     showDialog(
@@ -1628,11 +1582,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                 }
                 Navigator.pop(context);
                 final session = context.read<AppSession>();
-                final client = MobileApiClient(
-                  apiBaseUrl: session.apiBaseUrl,
-                  apiKey: session.apiKey,
-                  employeeCode: session.employeeCode ?? '',
-                );
+                final client = session.createApiClient();
                 final api = MobileApiServices(client: client);
 
                 showDialog(

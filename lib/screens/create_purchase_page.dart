@@ -162,12 +162,7 @@ class _CreatePurchasePageState extends State<CreatePurchasePage> {
     final isOnline = Connectivity.instance.isOnline;
 
     if (isOnline) {
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
       try {
         final idempotencyKey = const Uuid().v4();

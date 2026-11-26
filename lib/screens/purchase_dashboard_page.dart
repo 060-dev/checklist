@@ -44,12 +44,7 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     try {
       final api = MobileApiServices(client: client);
       final dash = await api.getPurchaseDashboard();

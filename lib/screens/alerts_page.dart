@@ -114,13 +114,7 @@ class _AlertsPageState extends State<AlertsPage> with WidgetsBindingObserver {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final alertsFuture = api.listAlerts(employeeId: employeeId);
@@ -190,12 +184,7 @@ class _AlertsPageState extends State<AlertsPage> with WidgetsBindingObserver {
       setState(() => _items = [..._items]..[idx] = _AlertWrapper.fromPurchaseNotification(updated));
       _notifyCount(_items);
 
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
       try {
         await api.markPurchaseNotificationRead(
@@ -223,13 +212,7 @@ class _AlertsPageState extends State<AlertsPage> with WidgetsBindingObserver {
     _notifyCount(_items);
 
     // --- API call in background ---
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       // If jumping straight to handled, mark viewed first (server may require it).

@@ -77,13 +77,7 @@ class _OccurrencesPageState extends State<OccurrencesPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final res = await api.listOccurrences(
@@ -127,13 +121,7 @@ class _OccurrencesPageState extends State<OccurrencesPage> {
     }
 
     final nextPage = _currentPage + 1;
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final res = await api.listOccurrences(

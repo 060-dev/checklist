@@ -50,13 +50,7 @@ class _ChecklistsPageState extends State<ChecklistsPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     try {
@@ -383,13 +377,7 @@ class _AssignmentDetailPageState extends State<AssignmentDetailPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final detail = await api.getAssignmentDetail(

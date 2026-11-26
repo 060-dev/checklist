@@ -125,13 +125,7 @@ class _CreateOccurrencePageState extends State<CreateOccurrencePage> {
       'due_at': _formatIsoWithOffset(due),
     };
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final created = await api.createOccurrence(

@@ -60,6 +60,8 @@ class MobileApiClient {
   final String apiBaseUrl;
   final String apiKey;
   final String? employeeCode;
+  String? _accessToken;
+  final Future<String?> Function()? onUnauthorized;
   final Duration requestTimeout;
   final Duration uploadTimeout;
   final http.Client _http;
@@ -68,10 +70,16 @@ class MobileApiClient {
     required this.apiBaseUrl,
     required this.apiKey,
     this.employeeCode,
+    String? accessToken,
+    this.onUnauthorized,
     this.requestTimeout = const Duration(seconds: 30),
     this.uploadTimeout = const Duration(seconds: 120),
     http.Client? httpClient,
-  }) : _http = httpClient ?? http.Client();
+  }) : _http = httpClient ?? http.Client() {
+    _accessToken = accessToken;
+  }
+
+  String? get accessToken => _accessToken;
 
   Uri buildUri(String path, [Map<String, String>? query]) {
     final base = apiBaseUrl.endsWith('/')
@@ -81,9 +89,16 @@ class MobileApiClient {
     return Uri.parse('$base$cleanPath').replace(queryParameters: query);
   }
 
-  /// Authorization and employee identification headers for authenticated requests
+  /// Authorization and employee/API-key headers for authenticated requests
   /// (including binary/media downloads).
   Map<String, String> authHeaders() {
+    final token = (_accessToken ?? '').trim();
+    if (token.isNotEmpty) {
+      return <String, String>{
+        'Authorization': 'Bearer $token',
+        if (apiKey.trim().isNotEmpty) 'X-API-Key': apiKey.trim(),
+      };
+    }
     final h = <String, String>{
       'Authorization': 'Bearer $apiKey',
     };
@@ -104,14 +119,65 @@ class MobileApiClient {
     ...authHeaders(),
   };
 
+  Future<http.Response> _runWithAuthRetry(
+    Future<http.Response> Function() send,
+  ) async {
+    var res = await send();
+    if (res.statusCode == 401 && onUnauthorized != null) {
+      final refreshed = (await onUnauthorized!())?.trim() ?? '';
+      if (refreshed.isNotEmpty) {
+        _accessToken = refreshed;
+        res = await send();
+      }
+    }
+    return res;
+  }
+
+  Future<T> postRawJson<T>({
+    required Uri uri,
+    required Object body,
+    required T Function(dynamic json) decode,
+  }) async {
+    final res = await _http
+        .post(
+          uri,
+          headers: const <String, String>{
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode(body),
+        )
+        .timeout(requestTimeout);
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(res.bodyBytes));
+    } catch (_) {
+      throw MobileApiException(
+        statusCode: res.statusCode,
+        message: 'Resposta inválida do servidor (JSON).',
+      );
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      return decode(decoded);
+    }
+    final msg = (decoded is Map && decoded['detail'] is String)
+        ? decoded['detail'] as String
+        : (decoded is Map && decoded['message'] is String)
+            ? decoded['message'] as String
+            : 'Falha na autenticação (${res.statusCode}).';
+    throw MobileApiException(statusCode: res.statusCode, message: msg);
+  }
+
   Future<MobileApiEnvelope<T>> getJson<T>({
     required String path,
     Map<String, String>? query,
     required T Function(dynamic json) decodeData,
   }) async {
-    final res = await _http
-        .get(buildUri(path, query), headers: _headersAcceptJson())
-        .timeout(requestTimeout);
+    final res = await _runWithAuthRetry(
+      () => _http
+          .get(buildUri(path, query), headers: _headersAcceptJson())
+          .timeout(requestTimeout),
+    );
     return _decodeEnvelope<T>(res, decodeData: decodeData);
   }
 
@@ -122,11 +188,13 @@ class MobileApiClient {
     required String idempotencyKey,
     required T Function(dynamic json) decodeData,
   }) async {
-    final headers = _headersJson();
-    headers['Idempotency-Key'] = idempotencyKey;
-    final res = await _http
-        .post(buildUri(path, query), headers: headers, body: jsonEncode(body))
-        .timeout(requestTimeout);
+    final res = await _runWithAuthRetry(() {
+      final headers = _headersJson();
+      headers['Idempotency-Key'] = idempotencyKey;
+      return _http
+          .post(buildUri(path, query), headers: headers, body: jsonEncode(body))
+          .timeout(requestTimeout);
+    });
     return _decodeEnvelope<T>(res, decodeData: decodeData);
   }
 
@@ -137,11 +205,13 @@ class MobileApiClient {
     required String idempotencyKey,
     required T Function(dynamic json) decodeData,
   }) async {
-    final headers = _headersJson();
-    headers['Idempotency-Key'] = idempotencyKey;
-    final res = await _http
-        .put(buildUri(path, query), headers: headers, body: jsonEncode(body))
-        .timeout(requestTimeout);
+    final res = await _runWithAuthRetry(() {
+      final headers = _headersJson();
+      headers['Idempotency-Key'] = idempotencyKey;
+      return _http
+          .put(buildUri(path, query), headers: headers, body: jsonEncode(body))
+          .timeout(requestTimeout);
+    });
     return _decodeEnvelope<T>(res, decodeData: decodeData);
   }
 
@@ -152,12 +222,57 @@ class MobileApiClient {
     required String idempotencyKey,
     required T Function(dynamic json) decodeData,
   }) async {
-    final headers = _headersJson();
-    headers['Idempotency-Key'] = idempotencyKey;
-    final res = await _http
-        .patch(buildUri(path, query), headers: headers, body: jsonEncode(body))
-        .timeout(requestTimeout);
+    final res = await _runWithAuthRetry(() {
+      final headers = _headersJson();
+      headers['Idempotency-Key'] = idempotencyKey;
+      return _http
+          .patch(
+            buildUri(path, query),
+            headers: headers,
+            body: jsonEncode(body),
+          )
+          .timeout(requestTimeout);
+    });
     return _decodeEnvelope<T>(res, decodeData: decodeData);
+  }
+
+  Future<MobileApiEnvelope<T>> deleteJson<T>({
+    required String path,
+    Map<String, String>? query,
+    String? idempotencyKey,
+    required T Function(dynamic json) decodeData,
+  }) async {
+    final res = await _runWithAuthRetry(() {
+      final headers = _headersAcceptJson();
+      if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
+        headers['Idempotency-Key'] = idempotencyKey;
+      }
+      return _http
+          .delete(buildUri(path, query), headers: headers)
+          .timeout(requestTimeout);
+    });
+    return _decodeEnvelope<T>(res, decodeData: decodeData);
+  }
+
+  Future<void> deleteNoContent({
+    required String path,
+    Map<String, String>? query,
+    String? idempotencyKey,
+  }) async {
+    final res = await _runWithAuthRetry(() {
+      final headers = _headersAcceptJson();
+      if (idempotencyKey != null && idempotencyKey.isNotEmpty) {
+        headers['Idempotency-Key'] = idempotencyKey;
+      }
+      return _http
+          .delete(buildUri(path, query), headers: headers)
+          .timeout(requestTimeout);
+    });
+    if (res.statusCode == 204 ||
+        (res.statusCode >= 200 && res.statusCode < 300 && res.bodyBytes.isEmpty)) {
+      return;
+    }
+    _decodeEnvelope<void>(res, decodeData: (_) {});
   }
 
   /// Multipart endpoint used for:
@@ -201,9 +316,9 @@ class MobileApiClient {
 
   Future<Uint8List> getBinaryAbsoluteUrl(String url) async {
     final uri = Uri.parse(url);
-    final res = await _http
-        .get(uri, headers: authHeaders())
-        .timeout(requestTimeout);
+    final res = await _runWithAuthRetry(
+      () => _http.get(uri, headers: authHeaders()).timeout(requestTimeout),
+    );
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return res.bodyBytes;
     }

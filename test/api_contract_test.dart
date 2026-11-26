@@ -737,4 +737,170 @@ void main() {
       );
     });
   });
+
+  group('Mobile auth, profile, and territories', () {
+    test('mobileLogin and mobileRefresh post raw JSON and parse MobileTokenResponse', () async {
+      final seenUris = <Uri>[];
+      final mock = MockClient((req) async {
+        seenUris.add(req.url);
+        if (req.url.path == '/auth/mobile/login') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['email'], 'gestor@farm.com');
+          expect(body['password'], 'secret');
+          return http.Response(
+            jsonEncode({
+              'access_token': 'jwt-access-1',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'jwt-refresh-1',
+              'refresh_expires_in': 86400,
+              'user': {
+                'id': 7,
+                'name': 'Ana',
+                'email': 'gestor@farm.com',
+                'role': 'financeiro',
+                'is_active': true,
+                'accessible_modules': ['compras', 'checklists'],
+                'editable_modules': ['compras'],
+              },
+            }),
+            200,
+          );
+        }
+        if (req.url.path == '/auth/mobile/refresh') {
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['refresh_token'], 'jwt-refresh-1');
+          return http.Response(
+            jsonEncode({
+              'access_token': 'jwt-access-2',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'jwt-refresh-2',
+              'refresh_expires_in': 86400,
+              'user': {
+                'id': 7,
+                'name': 'Ana',
+                'email': 'gestor@farm.com',
+                'role': 'financeiro',
+                'is_active': true,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: '',
+          httpClient: mock,
+        ),
+      );
+
+      final login = await api.mobileLogin(
+        origin: 'https://example.test',
+        email: 'gestor@farm.com',
+        password: 'secret',
+      );
+      expect(login.accessToken, 'jwt-access-1');
+      expect(login.user.role, 'financeiro');
+      expect(login.user.accessibleModules, ['compras', 'checklists']);
+
+      final refreshed = await api.mobileRefresh(
+        origin: 'https://example.test',
+        refreshToken: 'jwt-refresh-1',
+      );
+      expect(refreshed.accessToken, 'jwt-access-2');
+      expect(refreshed.refreshToken, 'jwt-refresh-2');
+    });
+
+    test('getMe, getMyTerritories, JWT authHeaders, and 401 refresh retry work', () async {
+      var calls = 0;
+      final mock = MockClient((req) async {
+        calls++;
+        if (req.url.path.endsWith('/me') && calls == 1) {
+          expect(req.headers['Authorization'], 'Bearer expired-jwt');
+          return http.Response(
+            jsonEncode({'success': false, 'message': 'Expired'}),
+            401,
+          );
+        }
+        if (req.url.path.endsWith('/me')) {
+          expect(req.headers['Authorization'], 'Bearer fresh-jwt');
+          expect(req.headers['X-API-Key'], 'app-key');
+          return http.Response(
+            _envelope({
+              'id': 3,
+              'name': 'João',
+              'role': 'colaborador',
+              'phone': '11999999999',
+              'active_checklists': 2,
+              'open_executions': 1,
+              'open_occurrences': 0,
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.path.endsWith('/me/territories')) {
+          return http.Response(
+            _envelope({
+              'farms': [
+                {
+                  'id': 1,
+                  'name': 'Morro do Peão',
+                  'is_active': true,
+                  'areas': [
+                    {
+                      'id': 10,
+                      'farm_id': 1,
+                      'name': 'Curral',
+                      'is_active': true,
+                      'plots': [
+                        {
+                          'id': 100,
+                          'farm_id': 1,
+                          'area_id': 10,
+                          'name': 'Piquete A',
+                          'is_active': true,
+                        },
+                      ],
+                    },
+                  ],
+                  'plots': <dynamic>[],
+                },
+              ],
+              'scopes': [
+                {'farm_id': 1, 'territory_area_id': 10, 'can_manage': true},
+              ],
+            }),
+            200,
+            headers: const {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        return http.Response(_envelope(null), 404);
+      });
+
+      final client = MobileApiClient(
+        apiBaseUrl: 'https://example.test/api/mobile/v1',
+        apiKey: 'app-key',
+        accessToken: 'expired-jwt',
+        onUnauthorized: () async => 'fresh-jwt',
+        httpClient: mock,
+      );
+      final api = MobileApiServices(client: client);
+
+      final me = await api.getMe();
+      expect(me.name, 'João');
+      expect(me.activeChecklists, 2);
+      expect(client.accessToken, 'fresh-jwt');
+
+      final territories = await api.getMyTerritories();
+      expect(territories.farms, hasLength(1));
+      expect(territories.farms.first.areas.first.plots.first.name, 'Piquete A');
+      expect(territories.scopes.first.canManage, isTrue);
+    });
+  });
 }

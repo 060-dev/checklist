@@ -78,12 +78,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
     final apiStatus = _statusFilter == 'all' ? null : _statusFilter;
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final res = await api.listPurchases(
@@ -154,12 +149,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final session = context.read<AppSession>();
     final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
     final apiStatus = _statusFilter == 'all' ? null : _statusFilter;
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
 
     try {

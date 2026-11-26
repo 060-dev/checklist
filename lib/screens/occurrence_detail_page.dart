@@ -117,13 +117,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     try {
       final ok = await PrivateAudioPlayer.instance.play(
         client: client,
@@ -157,13 +151,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
       return;
     }
 
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final d = await api.getOccurrenceDetail(
@@ -270,13 +258,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
 
     var networkFailure = !Connectivity.instance.isOnline;
     if (!networkFailure) {
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-        uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
       try {
         final mp = await _multipartFromXFile('file', file, kind);
@@ -386,13 +368,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
 
   Future<void> _playAttachmentAudio(PrivateAudioRef ref) async {
     final session = context.read<AppSession>();
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     try {
       final ok = await PrivateAudioPlayer.instance.play(
         client: client,
@@ -416,13 +392,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
 
     if (mounted) setState(() => _mutating = true);
     
-    final client = MobileApiClient(
-      apiBaseUrl: session.apiBaseUrl.trim(),
-      apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-    );
+    final client = session.createApiClient();
     final api = MobileApiServices(client: client);
     try {
       final updatedRef = await api.transcribeAttachment(
@@ -539,13 +509,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
     final notes = _resolutionNotesController.text;
     var networkFailure = !Connectivity.instance.isOnline;
     if (!networkFailure) {
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-        uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
-      );
+      final client = session.createApiClient();
       final api = MobileApiServices(client: client);
       try {
         final updated = await api.resolveOccurrence(
