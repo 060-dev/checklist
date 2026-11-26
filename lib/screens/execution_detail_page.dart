@@ -1543,6 +1543,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           captureMetadataByPath: metaMap,
         );
       });
+      unawaited(_prepareVideoInBackground(q.id, picked));
     } else {
       final list = List<XFile>.from(prev.files);
       if (list.length >= maxCount) list.removeAt(0);
@@ -1554,6 +1555,56 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           captureMetadataByPath: metaMap,
         );
       });
+    }
+  }
+
+  Future<void> _prepareVideoInBackground(String questionId, XFile file) async {
+    final session = context.read<AppSession>();
+    if (!Connectivity.instance.isOnline || !mounted) return;
+    final multipart = await _multipartFromXFile('file', file);
+    if (multipart == null || !mounted) return;
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    try {
+      var prep = await api.prepareChecklistVideo(
+        file: multipart,
+        idempotencyKey: const Uuid().v4(),
+      );
+      for (var i = 0; i < 5 && !prep.isReady && !prep.isFailed; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 750));
+        if (!mounted) return;
+        prep = await api.getVideoPreparation(preparationId: prep.id);
+      }
+      if (!mounted) return;
+      final current = _answers[questionId];
+      if (current == null || !current.videos.any((v) => v.path == file.path)) {
+        return;
+      }
+      final existingMeta =
+          current.captureMetadataByPath[file.path] ??
+          EvidenceCaptureMetadata(capturedAt: DateTime.now().toUtc());
+      final nextMeta = Map<String, EvidenceCaptureMetadata>.from(
+        current.captureMetadataByPath,
+      );
+      nextMeta[file.path] = EvidenceCaptureMetadata(
+        capturedAt: existingMeta.capturedAt,
+        locationCapturedAt: existingMeta.locationCapturedAt,
+        latitude: existingMeta.latitude,
+        longitude: existingMeta.longitude,
+        accuracy: existingMeta.accuracy,
+        annotated: existingMeta.annotated,
+        compressed: prep.isReady,
+        preparationId: prep.id.isNotEmpty ? prep.id : existingMeta.preparationId,
+        originalSha256: prep.originalSha256 ?? existingMeta.originalSha256,
+        preparedSha256: prep.preparedSha256 ?? existingMeta.preparedSha256,
+      );
+      setState(() {
+        _answers[questionId] = current.copyWith(captureMetadataByPath: nextMeta);
+      });
+    } catch (e) {
+      debugPrint('Best-effort video preparation skipped: $e');
+    } finally {
+      client.dispose();
     }
   }
 

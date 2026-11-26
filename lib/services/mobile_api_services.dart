@@ -594,6 +594,65 @@ class MobileApiServices {
     return client.getBinaryAbsoluteUrl(url);
   }
 
+  Future<VideoPreparation> prepareChecklistVideo({
+    required http.MultipartFile file,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.postMultipart<VideoPreparation>(
+      path: '/checklists/media/video/prepare',
+      idempotencyKey: idempotencyKey,
+      fields: const [],
+      files: [file],
+      decodeData: (json) => VideoPreparation.fromJson(
+        (json is Map) ? json.cast<String, dynamic>() : const {},
+      ),
+    );
+    return env.data!;
+  }
+
+  Future<List<VideoPreparation>> listVideoPreparations() async {
+    final env = await client.getJson<List<VideoPreparation>>(
+      path: '/checklists/media/video/preparations',
+      decodeData: (json) => _extractArrayData(json)
+          .whereType<Map>()
+          .map((e) => VideoPreparation.fromJson(e.cast<String, dynamic>()))
+          .toList(),
+    );
+    return env.data ?? const [];
+  }
+
+  Future<VideoPreparation> getVideoPreparation({
+    required String preparationId,
+  }) async {
+    final env = await client.getJson<VideoPreparation>(
+      path: '/checklists/media/video/preparations/$preparationId',
+      decodeData: (json) => VideoPreparation.fromJson(
+        (json is Map) ? json.cast<String, dynamic>() : const {},
+      ),
+    );
+    return env.data!;
+  }
+
+  Future<void> deleteVideoPreparation({
+    required String preparationId,
+    required String idempotencyKey,
+  }) async {
+    await client.deleteNoContent(
+      path: '/checklists/media/video/preparations/$preparationId',
+      idempotencyKey: idempotencyKey,
+    );
+  }
+
+  Future<Uint8List> downloadPreparedVideoVariant({
+    required String preparationId,
+    required String variant,
+  }) async {
+    final url = client
+        .buildUri('/checklists/media/video/preparations/$preparationId/$variant')
+        .toString();
+    return client.getBinaryAbsoluteUrl(url);
+  }
+
   Future<Uint8List> downloadEvidence({
     required String employeeId,
     required String executionId,

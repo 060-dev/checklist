@@ -437,6 +437,54 @@ class ChecklistContributionSummary {
 }
 
 @immutable
+class VideoPreparation {
+  final String id;
+  final String status;
+  final String? originalSha256;
+  final String? preparedSha256;
+  final String? preparedUrl;
+  final String? error;
+  final Map<String, dynamic> variants;
+  final DateTime? createdAt;
+  final Map<String, dynamic> raw;
+
+  const VideoPreparation({
+    required this.id,
+    this.status = 'pending',
+    this.originalSha256,
+    this.preparedSha256,
+    this.preparedUrl,
+    this.error,
+    this.variants = const {},
+    this.createdAt,
+    this.raw = const {},
+  });
+
+  bool get isReady => status == 'ready' || status == 'completed';
+  bool get isFailed => status == 'failed' || status == 'error';
+
+  factory VideoPreparation.fromJson(Map<String, dynamic> json) =>
+      VideoPreparation(
+        id:
+            (json['preparation_id'] as String?) ??
+            (json['id'] as String?) ??
+            ((json['id'] as num?)?.toString() ?? ''),
+        status: (json['status'] as String?) ?? 'pending',
+        originalSha256: json['original_sha256'] as String?,
+        preparedSha256: json['prepared_sha256'] as String?,
+        preparedUrl: json['prepared_url'] as String?,
+        error: json['error'] as String?,
+        variants: (json['variants'] is Map)
+            ? (json['variants'] as Map).cast<String, dynamic>()
+            : const {},
+        createdAt: (json['created_at'] is String)
+            ? DateTime.tryParse(json['created_at'] as String)
+            : null,
+        raw: json,
+      );
+}
+
+@immutable
 class PaginatedResult<T> {
   final List<T> items;
   final int page;

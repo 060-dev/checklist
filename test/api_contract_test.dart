@@ -1139,4 +1139,109 @@ void main() {
       );
     });
   });
+
+  group('Video preparation pipeline', () {
+    test('prepare, list, get, download variant, and delete (204) work', () async {
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: MockClient((req) async {
+          if (req.method == 'POST' &&
+              req.url.path == '/api/mobile/v1/checklists/media/video/prepare') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'preparation_id': 'prep-42',
+                  'status': 'processing',
+                  'original_sha256': 'orig-hash',
+                },
+              }),
+              201,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.method == 'GET' &&
+              req.url.path == '/api/mobile/v1/checklists/media/video/preparations') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    'preparation_id': 'prep-42',
+                    'status': 'ready',
+                    'original_sha256': 'orig-hash',
+                    'prepared_sha256': 'prep-hash',
+                  },
+                ],
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.method == 'GET' &&
+              req.url.path ==
+                  '/api/mobile/v1/checklists/media/video/preparations/prep-42') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'preparation_id': 'prep-42',
+                  'status': 'ready',
+                  'original_sha256': 'orig-hash',
+                  'prepared_sha256': 'prep-hash',
+                  'prepared_url': '/prepared/prep-42.mp4',
+                },
+              }),
+              200,
+              headers: const {'content-type': 'application/json; charset=utf-8'},
+            );
+          }
+          if (req.method == 'GET' &&
+              req.url.path ==
+                  '/api/mobile/v1/checklists/media/video/preparations/prep-42/derived') {
+            return http.Response.bytes([10, 20, 30], 200);
+          }
+          if (req.method == 'DELETE' &&
+              req.url.path ==
+                  '/api/mobile/v1/checklists/media/video/preparations/prep-42') {
+            return http.Response('', 204);
+          }
+          return http.Response('not found', 404);
+        }),
+        ),
+      );
+
+      final created = await api.prepareChecklistVideo(
+        file: http.MultipartFile.fromBytes('file', [1, 2, 3], filename: 'v.mp4'),
+        idempotencyKey: 'idem-prep',
+      );
+      expect(created.id, 'prep-42');
+      expect(created.status, 'processing');
+      expect(created.isReady, isFalse);
+
+      final list = await api.listVideoPreparations();
+      expect(list, hasLength(1));
+      expect(list.first.isReady, isTrue);
+
+      final detail = await api.getVideoPreparation(preparationId: 'prep-42');
+      expect(detail.isReady, isTrue);
+      expect(detail.originalSha256, 'orig-hash');
+      expect(detail.preparedSha256, 'prep-hash');
+      expect(detail.preparedUrl, '/prepared/prep-42.mp4');
+
+      final derivedBytes = await api.downloadPreparedVideoVariant(
+        preparationId: 'prep-42',
+        variant: 'derived',
+      );
+      expect(derivedBytes, [10, 20, 30]);
+
+      await api.deleteVideoPreparation(
+        preparationId: 'prep-42',
+        idempotencyKey: 'idem-del-prep',
+      );
+    });
+  });
 }
