@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:morro_do_peo/models/alert_models.dart';
+import 'package:morro_do_peo/models/checklist_question_models.dart';
 import 'package:morro_do_peo/models/mobile_api_models.dart';
 import 'package:morro_do_peo/models/purchase_models.dart';
 import 'package:morro_do_peo/models/operator.dart';
@@ -390,6 +391,205 @@ class MobileApiServices {
   }) async {
     final url = client
         .buildUri('/reference-assets/$assetId', {'task_id': taskId})
+        .toString();
+    return client.getBinaryAbsoluteUrl(url);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Server-Synced Drafts & Collaborative Checklists
+  // ---------------------------------------------------------------------------
+
+  Future<ChecklistDraft> readExecutionDraft({
+    required String employeeId,
+    required String executionId,
+  }) async {
+    final env = await client.getJson<Map<String, dynamic>>(
+      path: '/employees/$employeeId/executions/$executionId/draft',
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistDraft.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<ChecklistDraft> writeExecutionDraft({
+    required String employeeId,
+    required String executionId,
+    required int revision,
+    Map<String, dynamic>? answers,
+    bool? booleanAnswer,
+    String? notes,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/employees/$employeeId/executions/$executionId/draft',
+      body: <String, dynamic>{
+        'revision': revision,
+        if (answers != null) 'answers': answers,
+        if (booleanAnswer != null) 'boolean_answer': booleanAnswer,
+        if (notes != null) 'notes': notes,
+      },
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistDraft.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<ChecklistDraft> clearExecutionDraft({
+    required String employeeId,
+    required String executionId,
+    required int revision,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.deleteJson<Map<String, dynamic>>(
+      path: '/employees/$employeeId/executions/$executionId/draft',
+      query: {'revision': revision.toString()},
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistDraft.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<List<ChecklistContributionSummary>> listMyContributions() async {
+    final env = await client.getJson<List<dynamic>>(
+      path: '/checklists/contributions/me',
+      decodeData: _extractArrayData,
+    );
+    final items = <ChecklistContributionSummary>[];
+    for (final it in env.data ?? const <dynamic>[]) {
+      if (it is Map<String, dynamic>) {
+        items.add(ChecklistContributionSummary.fromJson(it));
+      } else if (it is Map) {
+        items.add(
+          ChecklistContributionSummary.fromJson(it.cast<String, dynamic>()),
+        );
+      }
+    }
+    return items;
+  }
+
+  Future<ChecklistCollaborationInfo> getTaskCollaboration({
+    required String taskId,
+  }) async {
+    final env = await client.getJson<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/collaboration',
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistCollaborationInfo.fromJson(
+      env.data ?? const <String, dynamic>{},
+    );
+  }
+
+  Future<Map<String, dynamic>> updateTaskLocation({
+    required String taskId,
+    required int revision,
+    required EvidenceCaptureMetadata location,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/context/location',
+      body: <String, dynamic>{
+        'revision': revision,
+        'location': location.toJson(),
+      },
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return env.data ?? const <String, dynamic>{};
+  }
+
+  Future<ChecklistDraft> readTaskDraft({required String taskId}) async {
+    final env = await client.getJson<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/draft',
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistDraft.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<ChecklistDraft> writeTaskDraft({
+    required String taskId,
+    required int revision,
+    Map<String, dynamic>? answers,
+    bool? booleanAnswer,
+    String? notes,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.putJson<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/draft',
+      body: <String, dynamic>{
+        'revision': revision,
+        if (answers != null) 'answers': answers,
+        if (booleanAnswer != null) 'boolean_answer': booleanAnswer,
+        if (notes != null) 'notes': notes,
+      },
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return ChecklistDraft.fromJson(env.data ?? const <String, dynamic>{});
+  }
+
+  Future<Map<String, dynamic>> uploadTaskDraftEvidence({
+    required String taskId,
+    required String kind,
+    required List<http.MultipartFile> files,
+    required int revision,
+    String questionId = '',
+    bool replace = false,
+    String? repeatQuestionId,
+    String? instanceKey,
+    String? evidenceMetadataJson,
+    required String idempotencyKey,
+  }) async {
+    final fields = <MapEntry<String, String>>[
+      MapEntry('question_id', questionId),
+      MapEntry('kind', kind),
+      MapEntry('revision', revision.toString()),
+      MapEntry('replace', replace.toString()),
+      if (repeatQuestionId != null && repeatQuestionId.isNotEmpty)
+        MapEntry('repeat_question_id', repeatQuestionId),
+      if (instanceKey != null && instanceKey.isNotEmpty)
+        MapEntry('instance_key', instanceKey),
+      if (evidenceMetadataJson != null && evidenceMetadataJson.trim().isNotEmpty)
+        MapEntry('evidence_metadata', evidenceMetadataJson.trim()),
+    ];
+    final env = await client.postMultipart<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/draft-evidence',
+      idempotencyKey: idempotencyKey,
+      fields: fields,
+      files: files,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return env.data ?? const <String, dynamic>{};
+  }
+
+  Future<Map<String, dynamic>> deleteTaskDraftEvidence({
+    required String taskId,
+    required String evidenceId,
+    required int revision,
+    required String idempotencyKey,
+  }) async {
+    final env = await client.deleteJson<Map<String, dynamic>>(
+      path: '/checklists/tasks/$taskId/draft-evidence/$evidenceId',
+      query: {'revision': revision.toString()},
+      idempotencyKey: idempotencyKey,
+      decodeData: (json) =>
+          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+    );
+    return env.data ?? const <String, dynamic>{};
+  }
+
+  Future<Uint8List> downloadTaskDraftEvidence({
+    required String taskId,
+    required String evidenceId,
+  }) async {
+    final url = client
+        .buildUri('/checklists/tasks/$taskId/draft-evidence/$evidenceId')
         .toString();
     return client.getBinaryAbsoluteUrl(url);
   }

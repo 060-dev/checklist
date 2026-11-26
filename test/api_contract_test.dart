@@ -976,4 +976,167 @@ void main() {
       expect(exec.location, 'Curral 2');
     });
   });
+
+  group('Checklist drafts and collaboration', () {
+    test('read/write/clear employee & task drafts, collaboration, location, contributions, and draft evidence work', () async {
+      final requests = <http.Request>[];
+      final mock = MockClient((req) async {
+        requests.add(req);
+        if (req.url.path.endsWith('/draft-evidence/ev-9')) {
+          if (req.method == 'GET') {
+            return http.Response.bytes([7, 8, 9], 200);
+          }
+          return http.Response(
+            _envelope({'deleted': true, 'revision': 3}),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/draft-evidence')) {
+          return http.Response(
+            _envelope({'id': 'ev-9', 'revision': 2}),
+            201,
+          );
+        }
+        if (req.url.path.endsWith('/context/location')) {
+          return http.Response(
+            _envelope({'revision': 2, 'saved': true}),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/collaboration')) {
+          return http.Response(
+            _envelope({
+              'task_id': 10,
+              'revision': 2,
+              'contributors': [
+                {'id': 3, 'name': 'Maria'},
+              ],
+              'draft_evidence': <dynamic>[],
+            }),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/contributions/me')) {
+          return http.Response(
+            _envelope([
+              {
+                'execution_id': 10,
+                'title': 'Ordenha',
+                'location': 'Sala 1',
+                'status': 'in_progress',
+              },
+            ]),
+            200,
+          );
+        }
+        if (req.url.path.endsWith('/draft')) {
+          return http.Response(
+            _envelope({
+              'task_id': 10,
+              'revision': req.method == 'PUT' ? 2 : 1,
+              'boolean_answer': null,
+              'notes': 'Parcial',
+              'answers': {
+                'q1': {'answer': 'Sim'},
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(_envelope(null), 404);
+      });
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: mock,
+        ),
+      );
+
+      final empDraft = await api.readExecutionDraft(
+        employeeId: '3',
+        executionId: '10',
+      );
+      expect(empDraft.revision, 1);
+      expect(empDraft.notes, 'Parcial');
+
+      final savedEmp = await api.writeExecutionDraft(
+        employeeId: '3',
+        executionId: '10',
+        revision: 1,
+        answers: {
+          'q1': {'answer': 'Sim'},
+        },
+        idempotencyKey: 'idem-d1',
+      );
+      expect(savedEmp.revision, 2);
+
+      await api.clearExecutionDraft(
+        employeeId: '3',
+        executionId: '10',
+        revision: 2,
+        idempotencyKey: 'idem-d2',
+      );
+      expect(
+        requests.last.method,
+        'DELETE',
+      );
+      expect(requests.last.url.queryParameters['revision'], '2');
+
+      final contributions = await api.listMyContributions();
+      expect(contributions, hasLength(1));
+      expect(contributions.first.executionId, '10');
+
+      final collab = await api.getTaskCollaboration(taskId: '10');
+      expect(collab.contributors, hasLength(1));
+
+      await api.updateTaskLocation(
+        taskId: '10',
+        revision: 1,
+        location: const EvidenceCaptureMetadata(
+          latitude: -21.5,
+          longitude: -47.8,
+        ),
+        idempotencyKey: 'idem-loc',
+      );
+
+      final taskDraft = await api.readTaskDraft(taskId: '10');
+      expect(taskDraft.taskId, 10);
+
+      final savedTask = await api.writeTaskDraft(
+        taskId: '10',
+        revision: 1,
+        notes: 'Atualizado',
+        idempotencyKey: 'idem-td',
+      );
+      expect(savedTask.revision, 2);
+
+      final up = await api.uploadTaskDraftEvidence(
+        taskId: '10',
+        kind: 'photo',
+        files: [
+          http.MultipartFile.fromBytes('files', [1, 2], filename: 'a.jpg'),
+        ],
+        revision: 1,
+        questionId: 'q1',
+        idempotencyKey: 'idem-ev',
+      );
+      expect(up['id'], 'ev-9');
+
+      final bytes = await api.downloadTaskDraftEvidence(
+        taskId: '10',
+        evidenceId: 'ev-9',
+      );
+      expect(bytes, [7, 8, 9]);
+
+      await api.deleteTaskDraftEvidence(
+        taskId: '10',
+        evidenceId: 'ev-9',
+        revision: 2,
+        idempotencyKey: 'idem-del-ev',
+      );
+    });
+  });
 }

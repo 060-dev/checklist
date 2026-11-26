@@ -323,6 +323,120 @@ class FloatingChecklistTemplate {
 }
 
 @immutable
+class ChecklistDraft {
+  final int taskId;
+  final Map<String, dynamic> answers;
+  final bool? booleanAnswer;
+  final String? notes;
+  final int revision;
+  final int? updatedByUserId;
+  final DateTime? updatedAt;
+
+  const ChecklistDraft({
+    required this.taskId,
+    this.answers = const {},
+    this.booleanAnswer,
+    this.notes,
+    this.revision = 0,
+    this.updatedByUserId,
+    this.updatedAt,
+  });
+
+  factory ChecklistDraft.fromJson(Map<String, dynamic> json) => ChecklistDraft(
+    taskId: (json['task_id'] as num?)?.toInt() ?? 0,
+    answers: (json['answers'] is Map)
+        ? (json['answers'] as Map).cast<String, dynamic>()
+        : const {},
+    booleanAnswer: json['boolean_answer'] as bool?,
+    notes: json['notes'] as String?,
+    revision: (json['revision'] as num?)?.toInt() ?? 0,
+    updatedByUserId: (json['updated_by_user_id'] as num?)?.toInt(),
+    updatedAt: (json['updated_at'] is String)
+        ? DateTime.tryParse(json['updated_at'] as String)
+        : null,
+  );
+}
+
+@immutable
+class ChecklistCollaborationInfo {
+  final int taskId;
+  final int revision;
+  final List<Map<String, dynamic>> contributors;
+  final List<Map<String, dynamic>> draftEvidence;
+  final Map<String, dynamic>? location;
+  final Map<String, dynamic> raw;
+
+  const ChecklistCollaborationInfo({
+    required this.taskId,
+    this.revision = 0,
+    this.contributors = const [],
+    this.draftEvidence = const [],
+    this.location,
+    this.raw = const {},
+  });
+
+  factory ChecklistCollaborationInfo.fromJson(Map<String, dynamic> json) {
+    final contribRaw = json['contributors'];
+    final evRaw = json['draft_evidence'] ?? json['evidence'];
+    return ChecklistCollaborationInfo(
+      taskId: (json['task_id'] as num?)?.toInt() ?? 0,
+      revision: (json['revision'] as num?)?.toInt() ?? 0,
+      contributors: (contribRaw is List)
+          ? contribRaw
+                .whereType<Map>()
+                .map((e) => e.cast<String, dynamic>())
+                .toList()
+          : const [],
+      draftEvidence: (evRaw is List)
+          ? evRaw
+                .whereType<Map>()
+                .map((e) => e.cast<String, dynamic>())
+                .toList()
+          : const [],
+      location: (json['location'] is Map)
+          ? (json['location'] as Map).cast<String, dynamic>()
+          : null,
+      raw: json,
+    );
+  }
+}
+
+@immutable
+class ChecklistContributionSummary {
+  final String executionId;
+  final String title;
+  final String? location;
+  final String status;
+  final DateTime? dueAt;
+  final Map<String, dynamic> raw;
+
+  const ChecklistContributionSummary({
+    required this.executionId,
+    required this.title,
+    this.location,
+    this.status = 'pending',
+    this.dueAt,
+    this.raw = const {},
+  });
+
+  factory ChecklistContributionSummary.fromJson(Map<String, dynamic> json) =>
+      ChecklistContributionSummary(
+        executionId:
+            (json['execution_id'] as num?)?.toString() ??
+            (json['task_id'] as num?)?.toString() ??
+            (json['execution_id']?.toString() ??
+                (json['task_id']?.toString() ?? '')),
+        title: (json['title'] as String?) ?? 'Checklist compartilhado',
+        location: json['location'] as String?,
+        status: (json['status'] as String?) ?? 'pending',
+        dueAt: (json['due_at'] is String)
+            ? DateTime.tryParse(json['due_at'] as String)
+            : null,
+        raw: json,
+      );
+}
+
+@immutable
 class PaginatedResult<T> {
   final List<T> items;
   final int page;

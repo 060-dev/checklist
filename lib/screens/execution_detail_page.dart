@@ -49,6 +49,8 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
   bool _fromCache = false;
   DateTime? _deviceStartedAt;
   int _optionShuffleSeed = 1;
+  int _draftRevision = 0;
+  ChecklistCollaborationInfo? _collaboration;
 
   // Simple checklist state.
   bool? _simpleBoolean;
@@ -203,11 +205,25 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           detail.raw,
         ),
       );
+      ChecklistDraft? draft;
+      ChecklistCollaborationInfo? collab;
+      if (detail.status != 'completed') {
+        try {
+          draft = await api.readExecutionDraft(
+            employeeId: employeeId,
+            executionId: widget.executionId,
+          );
+        } catch (_) {}
+        try {
+          collab = await api.getTaskCollaboration(taskId: widget.executionId);
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _detail = detail;
+        _collaboration = collab;
         _fromCache = false;
-        _bootstrapForm(detail);
+        _bootstrapForm(detail, draft: draft);
         _loading = false;
       });
     } on MobileApiException catch (e) {
@@ -244,11 +260,12 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     });
   }
 
-  void _bootstrapForm(ExecutionDetail d) {
+  void _bootstrapForm(ExecutionDetail d, {ChecklistDraft? draft}) {
     _resetTextControllers();
     _shownInterstitials.clear();
     _optionShuffleSeed =
         int.tryParse(d.executionId) ?? DateTime.now().millisecondsSinceEpoch;
+    _draftRevision = draft?.revision ?? 0;
     if (d.status != 'completed') {
       _deviceStartedAt ??= DateTime.now().toUtc();
     }
@@ -261,18 +278,28 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     _simplePhoto = null;
     _simpleAudio = null;
     _simpleVideo = null;
-    _notesController.text = (d.raw['notes'] as String?) ?? '';
+    _notesController.text = draft?.notes ?? (d.raw['notes'] as String?) ?? '';
     _answers.clear();
 
     if (d.isSimpleBoolean) {
-      _simpleBoolean = requiresBoolean ? true : null;
+      _simpleBoolean = draft?.booleanAnswer ?? (requiresBoolean ? true : null);
       return;
     }
 
     _simpleBoolean = null;
     final questions = _questionsFrom(d);
+    final draftAnswers = draft?.answers ?? const <String, dynamic>{};
     for (final q in questions) {
-      Object? initialAnswer = q.defaultValue;
+      final rawDraftAns = draftAnswers[q.id];
+      final draftMap = (rawDraftAns is Map)
+          ? rawDraftAns.cast<String, dynamic>()
+          : null;
+      Object? initialAnswer = draftMap != null
+          ? draftMap['answer']
+          : q.defaultValue;
+      final initialAddText = draftMap?['additional_text'] as String?;
+      final initialLevel = draftMap?['level'];
+
       if (q.answerType == 'repeat' &&
           q.repeat != null &&
           initialAnswer == null &&
@@ -285,10 +312,141 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       _answers[q.id] = ChecklistAnswerState(
         questionId: q.id,
         answer: initialAnswer,
+        additionalText: initialAddText,
+        levelValue: initialLevel,
       );
       if (initialAnswer != null && (q.isTextType || q.isNumericType)) {
         _controllerFor(q.id, initialAnswer.toString());
       }
+      if (initialAddText != null && initialAddText.isNotEmpty) {
+        _controllerFor('${q.id}::additional', initialAddText);
+      }
+    }
+  }
+
+  Map<String, dynamic> _buildDraftAnswersMap(ExecutionDetail d) {
+    final map = <String, dynamic>{};
+    for (final q in _questionsFrom(d)) {
+      final st = _answers[q.id];
+      if (st == null) continue;
+      if (ChecklistEngine.isValueEmpty(st.answer) &&
+          (st.additionalText ?? '').trim().isEmpty &&
+          st.levelValue == null) {
+        continue;
+      }
+      map[q.id] = <String, dynamic>{
+        'answer': st.answer,
+        if ((st.additionalText ?? '').trim().isNotEmpty)
+          'additional_text': st.additionalText!.trim(),
+        if (st.levelValue != null) 'level': st.levelValue,
+      };
+    }
+    return map;
+  }
+
+  Future<void> _saveDraft() async {
+    final d = _detail;
+    if (d == null || _mutating) return;
+    final session = context.read<AppSession>();
+    final employeeId = session.selectedOperator?.id ?? '';
+    if (!session.hasApiConfig || employeeId.isEmpty) return;
+
+    setState(() {
+      _mutating = true;
+      _error = null;
+    });
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    try {
+      final notes = _notesController.text.trim();
+      final saved = await api.writeExecutionDraft(
+        employeeId: employeeId,
+        executionId: widget.executionId,
+        revision: _draftRevision,
+        answers: d.isSimpleBoolean ? null : _buildDraftAnswersMap(d),
+        booleanAnswer: d.isSimpleBoolean ? _simpleBoolean : null,
+        notes: notes.isEmpty ? null : notes,
+        idempotencyKey: const Uuid().v4(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _draftRevision = saved.revision;
+        _mutating = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Rascunho salvo (rev. ${saved.revision}).')),
+      );
+    } on MobileApiException catch (e) {
+      if (!mounted) return;
+      if (e.statusCode == 409) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Conflito de revisão no rascunho. Recarregando versão mais recente.',
+            ),
+          ),
+        );
+        setState(() => _mutating = false);
+        await _load();
+        return;
+      }
+      setState(() {
+        _mutating = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _mutating = false;
+        _error = 'Falha ao salvar rascunho.';
+      });
+    } finally {
+      client.dispose();
+    }
+  }
+
+  Future<void> _clearDraft() async {
+    final d = _detail;
+    if (d == null || _mutating) return;
+    final session = context.read<AppSession>();
+    final employeeId = session.selectedOperator?.id ?? '';
+    if (!session.hasApiConfig || employeeId.isEmpty) return;
+
+    setState(() {
+      _mutating = true;
+      _error = null;
+    });
+    final client = session.createApiClient();
+    final api = MobileApiServices(client: client);
+    try {
+      final cleared = await api.clearExecutionDraft(
+        employeeId: employeeId,
+        executionId: widget.executionId,
+        revision: _draftRevision,
+        idempotencyKey: const Uuid().v4(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _bootstrapForm(d, draft: cleared);
+        _mutating = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Rascunho limpo.')),
+      );
+    } on MobileApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _mutating = false;
+        _error = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _mutating = false;
+        _error = 'Falha ao limpar rascunho.';
+      });
+    } finally {
+      client.dispose();
     }
   }
 
@@ -1097,6 +1255,15 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         ),
         title: Text(d == null ? 'Checklist' : d.title),
         actions: [
+          if (d != null && d.status != 'completed' && _draftRevision > 0)
+            IconButton(
+              onPressed: _mutating ? null : _clearDraft,
+              icon: Icon(
+                Icons.delete_sweep_outlined,
+                color: theme.colorScheme.error,
+              ),
+              tooltip: 'Limpar rascunho',
+            ),
           if (d != null && _narrationRef(d) != null)
             IconButton(
               onPressed: _playNarration,
@@ -1134,6 +1301,12 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                 ),
                 child: Row(
                   children: [
+                    OutlinedButton.icon(
+                      onPressed: (!canComplete || _mutating) ? null : _saveDraft,
+                      icon: const Icon(Icons.save_outlined),
+                      label: const Text('Rascunho'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: (!canComplete || _mutating)
@@ -1170,6 +1343,37 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                     ],
                     if (_fromCache) ...[
                       const OfflineIndicator(pendingCount: 0),
+                      const SizedBox(height: AppSpacing.md),
+                    ],
+                    if (_collaboration != null &&
+                        (_collaboration!.contributors.isNotEmpty ||
+                            _collaboration!.draftEvidence.isNotEmpty)) ...[
+                      Container(
+                        padding: const EdgeInsets.all(AppSpacing.sm),
+                        decoration: BoxDecoration(
+                          color: AppColors.infoLight,
+                          borderRadius: BorderRadius.circular(AppRadius.md),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.group_outlined,
+                              size: 18,
+                              color: AppColors.info,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                'Colaboração ativa · ${_collaboration!.contributors.length} participante(s) · rev. $_draftRevision',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  color: AppColors.info,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                       const SizedBox(height: AppSpacing.md),
                     ],
                     if (d != null) ...[

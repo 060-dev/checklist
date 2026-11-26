@@ -29,6 +29,7 @@ class _TodayPageState extends State<TodayPage> {
   bool _loading = true;
   String? _error;
   List<ExecutionSummary> _items = const [];
+  List<ChecklistContributionSummary> _contributions = const [];
   bool _fromCache = false;
 
   @override
@@ -71,6 +72,12 @@ class _TodayPageState extends State<TodayPage> {
       items.sort(
         (a, b) => _statusRank(a.status).compareTo(_statusRank(b.status)),
       );
+      List<ChecklistContributionSummary> contributions = const [];
+      try {
+        contributions = await api.listMyContributions();
+      } catch (_) {
+        // Best-effort: contributions may be unavailable on older servers.
+      }
       unawaited(
         LocalCacheService.instance.saveExecutions(
           employeeId,
@@ -81,6 +88,7 @@ class _TodayPageState extends State<TodayPage> {
 
       setState(() {
         _items = items;
+        _contributions = contributions;
         _fromCache = false;
         _loading = false;
       });
@@ -306,6 +314,45 @@ class _TodayPageState extends State<TodayPage> {
                   if (_fromCache) ...[
                     const SizedBox(height: AppSpacing.sm),
                     const OfflineIndicator(pendingCount: 0),
+                  ],
+                  if (_contributions.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      'Colaborações',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    for (final c in _contributions) ...[
+                      Card(
+                        margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+                        child: ListTile(
+                          leading: Icon(
+                            Icons.group_outlined,
+                            color: theme.colorScheme.primary,
+                          ),
+                          title: Text(
+                            c.title,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          subtitle: (c.location ?? '').trim().isNotEmpty
+                              ? Text(c.location!)
+                              : null,
+                          trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+                          onTap: c.executionId.isEmpty
+                              ? null
+                              : () async {
+                                  final res = await context.push(
+                                    '/api/executions/${c.executionId}',
+                                  );
+                                  if (res == true) await _load();
+                                },
+                        ),
+                      ),
+                    ],
                   ],
                   const SizedBox(height: AppSpacing.sm),
                   if (_items.isEmpty)
