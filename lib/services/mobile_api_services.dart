@@ -750,11 +750,15 @@ class MobileApiServices {
     required String occurrenceId,
     required String idempotencyKey,
     required http.MultipartFile file,
+    String? kind,
   }) async {
+    final normalizedKind = (kind ?? '').trim();
     final env = await client.postMultipart<Map<String, dynamic>>(
       path: '/employees/$employeeId/occurrences/$occurrenceId/attachments',
       idempotencyKey: idempotencyKey,
-      fields: const [],
+      fields: [
+        if (normalizedKind.isNotEmpty) MapEntry('kind', normalizedKind),
+      ],
       files: [file],
       decodeData: (json) =>
           (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
@@ -762,18 +766,10 @@ class MobileApiServices {
     return env.data ?? const <String, dynamic>{};
   }
 
-  /// Not documented in the OpenAPI spec yet — mirrors the same path pattern
-  /// as [getOccurrenceDetail] (`/employees/{employeeId}/occurrences/{occurrenceId}`)
-  /// with PATCH and the `OccurrenceUpdate`-shaped body used by the (admin-only)
-  /// web endpoint, sent here against the mobile-scoped path instead. Since
-  /// `assigned_to_user_id` isn't part of the mobile occurrence schema at all,
-  /// it's omitted rather than guessed.
-  ///
-  /// [resolveOccurrencePath]/[resolveOccurrencePayload] are exposed as the
-  /// single source of truth for this guessed shape so the offline queue can
-  /// build an identical request when this call is deferred — if this path
-  /// turns out to be wrong once the backend team confirms the real one,
-  /// there's exactly one place to change it.
+  /// Documents `PATCH /employees/{employee_id}/occurrences/{occurrence_id}`
+  /// (`MobileOccurrenceUpdate`, added to OpenAPI v0.9.0).
+  /// [resolveOccurrencePath]/[resolveOccurrencePayload] are shared with the
+  /// offline queue so deferred resolutions produce the exact same request.
   static String resolveOccurrencePath({
     required String employeeId,
     required String occurrenceId,

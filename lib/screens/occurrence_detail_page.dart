@@ -270,6 +270,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
             occurrenceId: widget.occurrenceId,
             idempotencyKey: const Uuid().v4(),
             file: mp,
+            kind: kind,
           );
           setState(() {
             _pickedMedia = null;
@@ -304,7 +305,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
       method: 'POST',
       path:
           '/employees/$employeeId/occurrences/${widget.occurrenceId}/attachments',
-      jsonBody: const {},
+      jsonBody: <String, dynamic>{'kind': kind},
       mediaItems: [QueuedMediaItem(stagedPath: stagedPath, fieldName: 'file')],
       employeeId: employeeId,
       employeeCode: session.employeeCode,
@@ -976,6 +977,14 @@ class _OccurrenceHeader extends StatelessWidget {
     final location = (detail.location ?? '').trim();
     final description = (detail.description ?? '').trim();
     final priority = (detail.priority ?? '').trim();
+    final activity = (detail.activity ?? '').trim();
+    final activityLabel = switch (activity) {
+      'livestock' => 'Pecuária',
+      'agriculture' => 'Agricultura',
+      'administrative' => 'Administrativo',
+      'other' => 'Outro',
+      _ => activity,
+    };
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1015,6 +1024,24 @@ class _OccurrenceHeader extends StatelessWidget {
                 ),
               ),
             if (priority.isNotEmpty) _PriorityBadge(priority: priority),
+            if (activity.isNotEmpty)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.md,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  activityLabel,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
             if (location.isNotEmpty)
               Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1200,6 +1227,7 @@ class _PriorityBadge extends StatelessWidget {
     final (Color bg, Color fg, String label) = switch (priority) {
       'urgent' => (AppColors.primaryRedLight, Colors.white, 'Urgente'),
       'high' => (AppColors.warningLight, AppColors.warning, 'Crítico'),
+      'low' => (AppColors.infoLight, AppColors.info, 'Baixa'),
       _ => (
         theme.colorScheme.surfaceContainerHighest,
         theme.colorScheme.onSurfaceVariant,

@@ -804,6 +804,7 @@ class MobileEvidenceRef {
     if (ct.startsWith('image/')) return 'photo';
     if (ct.startsWith('audio/')) return 'audio';
     if (ct.startsWith('video/')) return 'video';
+    if (ct.isNotEmpty) return 'file';
     return '';
   }
 
@@ -832,6 +833,11 @@ class OccurrenceSummary {
   final String occurrenceId;
   final String title;
   final String? location;
+  final String? activity;
+  final int? farmId;
+  final int? territoryAreaId;
+  final int? plotId;
+  final String? source;
   final String status;
   final String? priority;
   final DateTime? dueAt;
@@ -841,6 +847,11 @@ class OccurrenceSummary {
     required this.occurrenceId,
     required this.title,
     required this.location,
+    this.activity,
+    this.farmId,
+    this.territoryAreaId,
+    this.plotId,
+    this.source,
     required this.status,
     required this.priority,
     required this.dueAt,
@@ -856,6 +867,11 @@ class OccurrenceSummary {
                 (json['id']?.toString() ?? '')),
         title: (json['title'] as String?) ?? '',
         location: json['location'] as String?,
+        activity: json['activity'] as String?,
+        farmId: (json['farm_id'] as num?)?.toInt(),
+        territoryAreaId: (json['territory_area_id'] as num?)?.toInt(),
+        plotId: (json['plot_id'] as num?)?.toInt(),
+        source: json['source'] as String?,
         status: (json['status'] as String?) ?? 'open',
         priority: json['priority'] as String?,
         dueAt: (json['due_at'] is String)
@@ -868,6 +884,11 @@ class OccurrenceSummary {
     'occurrence_id': occurrenceId,
     'title': title,
     'location': location,
+    if (activity != null) 'activity': activity,
+    if (farmId != null) 'farm_id': farmId,
+    if (territoryAreaId != null) 'territory_area_id': territoryAreaId,
+    if (plotId != null) 'plot_id': plotId,
+    if (source != null) 'source': source,
     'status': status,
     'priority': priority,
     'due_at': dueAt?.toIso8601String(),
@@ -886,6 +907,11 @@ class OccurrenceDetail {
   String get title => (raw['title'] as String?) ?? '';
   String? get description => raw['description'] as String?;
   String? get location => raw['location'] as String?;
+  String? get activity => raw['activity'] as String?;
+  int? get farmId => (raw['farm_id'] as num?)?.toInt();
+  int? get territoryAreaId => (raw['territory_area_id'] as num?)?.toInt();
+  int? get plotId => (raw['plot_id'] as num?)?.toInt();
+  String? get source => raw['source'] as String?;
   String get status => (raw['status'] as String?) ?? 'open';
   String? get priority => raw['priority'] as String?;
   DateTime? get dueAt => (raw['due_at'] is String)

@@ -5,6 +5,7 @@ import 'package:uuid/uuid.dart';
 
 import 'package:morro_do_peo/components/error_banner.dart';
 import 'package:morro_do_peo/components/responsive_body.dart';
+import 'package:morro_do_peo/models/mobile_api_models.dart';
 import 'package:morro_do_peo/services/mobile_api_client.dart';
 import 'package:morro_do_peo/services/mobile_api_services.dart';
 import 'package:morro_do_peo/state/app_session.dart';
@@ -25,8 +26,24 @@ class _CreateOccurrencePageState extends State<CreateOccurrencePage> {
   final _title = TextEditingController();
   final _description = TextEditingController();
   final _location = TextEditingController();
+  String _activity = 'other';
+  int? _farmId;
+  int? _territoryAreaId;
+  int? _plotId;
   String _priority = 'normal';
   DateTime? _dueAt;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final session = context.read<AppSession>();
+      if (session.territories == null && session.hasApiConfig) {
+        session.refreshTerritories();
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -117,10 +134,15 @@ class _CreateOccurrencePageState extends State<CreateOccurrencePage> {
       return;
     }
 
+    final loc = _location.text.trim();
     final payload = <String, dynamic>{
       'title': _title.text.trim(),
       'description': _description.text.trim(),
-      'location': _location.text.trim(),
+      'location': loc.isEmpty ? null : loc,
+      'activity': _activity,
+      if (_farmId != null) 'farm_id': _farmId,
+      if (_territoryAreaId != null) 'territory_area_id': _territoryAreaId,
+      if (_plotId != null) 'plot_id': _plotId,
       'priority': _priority,
       'due_at': _formatIsoWithOffset(due),
     };
@@ -153,6 +175,17 @@ class _CreateOccurrencePageState extends State<CreateOccurrencePage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final farms = context.watch<AppSession>().territories?.farms ?? const <TerritoryFarm>[];
+    final selectedFarm = _farmId == null
+        ? null
+        : farms.where((f) => f.id == _farmId).firstOrNull;
+    final areas = selectedFarm?.areas ?? const <TerritoryArea>[];
+    final selectedArea = _territoryAreaId == null
+        ? null
+        : areas.where((a) => a.id == _territoryAreaId).firstOrNull;
+    final plots = (selectedArea != null && selectedArea.plots.isNotEmpty)
+        ? selectedArea.plots
+        : (selectedFarm?.plots ?? const <TerritoryPlot>[]);
     final dueLabel = _dueAt == null
         ? 'Selecionar prazo'
         : 'Prazo: ${_dueAt!.toLocal().day.toString().padLeft(2, '0')}/${_dueAt!.toLocal().month.toString().padLeft(2, '0')}/${_dueAt!.toLocal().year} ${_dueAt!.toLocal().hour.toString().padLeft(2, '0')}:${_dueAt!.toLocal().minute.toString().padLeft(2, '0')}';
@@ -168,80 +201,165 @@ class _CreateOccurrencePageState extends State<CreateOccurrencePage> {
       body: SafeArea(
         child: ResponsiveBody(
           maxWidth: 640,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if ((_error ?? '').trim().isNotEmpty) ...[
-                ErrorBanner(message: _error!),
-                const SizedBox(height: AppSpacing.md),
-              ],
-              TextField(
-                controller: _title,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Título'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: _description,
-                textInputAction: TextInputAction.next,
-                minLines: 2,
-                maxLines: 4,
-                decoration: const InputDecoration(labelText: 'Descrição'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              TextField(
-                controller: _location,
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(labelText: 'Local'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              DropdownButtonFormField<String>(
-                initialValue: _priority,
-                items: const [
-                  DropdownMenuItem(value: 'normal', child: Text('Padrão')),
-                  DropdownMenuItem(value: 'high', child: Text('Crítico')),
-                  DropdownMenuItem(value: 'urgent', child: Text('Urgente')),
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if ((_error ?? '').trim().isNotEmpty) ...[
+                  ErrorBanner(message: _error!),
+                  const SizedBox(height: AppSpacing.md),
                 ],
-                onChanged: (v) => setState(() => _priority = v ?? 'normal'),
-                decoration: const InputDecoration(labelText: 'Prioridade'),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              OutlinedButton.icon(
-                onPressed: _submitting ? null : _pickDueAt,
-                icon: Icon(Icons.event, color: theme.colorScheme.primary),
-                label: Text(dueLabel, overflow: TextOverflow.ellipsis),
-              ),
-              const Spacer(),
-              SizedBox(
-                height: 60,
-                child: FilledButton.icon(
-                  onPressed: _submitting ? null : _submit,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: theme.colorScheme.primary,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(AppRadius.xl),
-                    ),
+                TextField(
+                  controller: _title,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: 'Título'),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: _description,
+                  textInputAction: TextInputAction.next,
+                  minLines: 2,
+                  maxLines: 4,
+                  decoration: const InputDecoration(labelText: 'Descrição'),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: _location,
+                  textInputAction: TextInputAction.next,
+                  decoration: const InputDecoration(labelText: 'Local'),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                DropdownButtonFormField<String>(
+                  initialValue: _activity,
+                  items: const [
+                    DropdownMenuItem(value: 'livestock', child: Text('Pecuária')),
+                    DropdownMenuItem(value: 'agriculture', child: Text('Agricultura')),
+                    DropdownMenuItem(value: 'administrative', child: Text('Administrativo')),
+                    DropdownMenuItem(value: 'other', child: Text('Outro')),
+                  ],
+                  onChanged: (v) => setState(() => _activity = v ?? 'other'),
+                  decoration: const InputDecoration(labelText: 'Atividade'),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                if (farms.isNotEmpty) ...[
+                  DropdownButtonFormField<int?>(
+                    key: ValueKey('farm-$_farmId'),
+                    initialValue: _farmId,
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Sem fazenda vinculada'),
+                      ),
+                      ...farms.map(
+                        (f) => DropdownMenuItem<int?>(
+                          value: f.id,
+                          child: Text(f.name),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _farmId = v;
+                      _territoryAreaId = null;
+                      _plotId = null;
+                    }),
+                    decoration: const InputDecoration(labelText: 'Fazenda (opcional)'),
                   ),
-                  icon: _submitting
-                      ? SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: theme.colorScheme.onPrimary,
-                          ),
-                        )
-                      : Icon(Icons.send, color: theme.colorScheme.onPrimary),
-                  label: Text(
-                    'Criar ocorrência',
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      color: theme.colorScheme.onPrimary,
-                      fontWeight: FontWeight.w900,
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                if (areas.isNotEmpty) ...[
+                  DropdownButtonFormField<int?>(
+                    key: ValueKey('area-$_farmId-$_territoryAreaId'),
+                    initialValue: _territoryAreaId,
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Sem área vinculada'),
+                      ),
+                      ...areas.map(
+                        (a) => DropdownMenuItem<int?>(
+                          value: a.id,
+                          child: Text(a.name),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() {
+                      _territoryAreaId = v;
+                      _plotId = null;
+                    }),
+                    decoration: const InputDecoration(labelText: 'Área / Setor (opcional)'),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                if (plots.isNotEmpty) ...[
+                  DropdownButtonFormField<int?>(
+                    key: ValueKey('plot-$_farmId-$_territoryAreaId-$_plotId'),
+                    initialValue: _plotId,
+                    items: [
+                      const DropdownMenuItem<int?>(
+                        value: null,
+                        child: Text('Sem talhão / pasto vinculado'),
+                      ),
+                      ...plots.map(
+                        (p) => DropdownMenuItem<int?>(
+                          value: p.id,
+                          child: Text(p.name),
+                        ),
+                      ),
+                    ],
+                    onChanged: (v) => setState(() => _plotId = v),
+                    decoration: const InputDecoration(labelText: 'Talhão / Pasto (opcional)'),
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                ],
+                DropdownButtonFormField<String>(
+                  initialValue: _priority,
+                  items: const [
+                    DropdownMenuItem(value: 'low', child: Text('Baixa')),
+                    DropdownMenuItem(value: 'normal', child: Text('Padrão')),
+                    DropdownMenuItem(value: 'high', child: Text('Crítico')),
+                    DropdownMenuItem(value: 'urgent', child: Text('Urgente')),
+                  ],
+                  onChanged: (v) => setState(() => _priority = v ?? 'normal'),
+                  decoration: const InputDecoration(labelText: 'Prioridade'),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                OutlinedButton.icon(
+                  onPressed: _submitting ? null : _pickDueAt,
+                  icon: Icon(Icons.event, color: theme.colorScheme.primary),
+                  label: Text(dueLabel, overflow: TextOverflow.ellipsis),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                SizedBox(
+                  height: 60,
+                  child: FilledButton.icon(
+                    onPressed: _submitting ? null : _submit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(AppRadius.xl),
+                      ),
+                    ),
+                    icon: _submitting
+                        ? SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: theme.colorScheme.onPrimary,
+                            ),
+                          )
+                        : Icon(Icons.send, color: theme.colorScheme.onPrimary),
+                    label: Text(
+                      'Criar ocorrência',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: theme.colorScheme.onPrimary,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:morro_do_peo/models/checklist_question_models.dart';
+import 'package:morro_do_peo/models/mobile_api_models.dart';
 import 'package:morro_do_peo/models/purchase_models.dart';
 import 'package:morro_do_peo/services/mobile_api_client.dart';
 import 'package:morro_do_peo/services/mobile_api_services.dart';
@@ -1242,6 +1243,103 @@ void main() {
         preparationId: 'prep-42',
         idempotencyKey: 'idem-del-prep',
       );
+    });
+  });
+
+  group('Occurrences enhancements', () {
+    test('models, create payload, attachment kind, and file fallback work', () async {
+      expect(MobileEvidenceRef.kindFromContentType('application/pdf'), 'file');
+      expect(MobileEvidenceRef.kindFromContentType('image/jpeg'), 'photo');
+
+      final summary = OccurrenceSummary.fromJson({
+        'id': 88,
+        'title': 'Cerca rompida',
+        'location': 'Pasto Norte',
+        'activity': 'livestock',
+        'farm_id': 1,
+        'territory_area_id': 4,
+        'plot_id': 9,
+        'source': 'mobile',
+        'status': 'open',
+        'priority': 'low',
+        'is_overdue': false,
+      });
+      expect(summary.activity, 'livestock');
+      expect(summary.farmId, 1);
+      expect(summary.territoryAreaId, 4);
+      expect(summary.plotId, 9);
+      expect(summary.source, 'mobile');
+      expect(summary.priority, 'low');
+
+      final detail = OccurrenceDetail(summary.toJson());
+      expect(detail.activity, 'livestock');
+      expect(detail.farmId, 1);
+      expect(detail.territoryAreaId, 4);
+      expect(detail.plotId, 9);
+      expect(detail.source, 'mobile');
+
+      String? capturedCreateBody;
+      String? capturedAttachBody;
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: MockClient((req) async {
+            if (req.method == 'POST' &&
+                req.url.path == '/api/mobile/v1/employees/3/occurrences') {
+              capturedCreateBody = req.body;
+              return http.Response(
+                _envelope({'id': 88, 'title': 'Cerca rompida'}),
+                201,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            if (req.method == 'POST' &&
+                req.url.path ==
+                    '/api/mobile/v1/employees/3/occurrences/88/attachments') {
+              capturedAttachBody = req.body;
+              return http.Response(
+                _envelope({'id': 'att-1'}),
+                201,
+                headers: const {'content-type': 'application/json; charset=utf-8'},
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        ),
+      );
+
+      await api.createOccurrence(
+        employeeId: '3',
+        idempotencyKey: 'idem-occ',
+        payload: {
+          'title': 'Cerca rompida',
+          'description': 'Quebra perto do cocho',
+          'activity': 'livestock',
+          'farm_id': 1,
+          'territory_area_id': 4,
+          'plot_id': 9,
+          'priority': 'low',
+          'due_at': '2026-12-01T12:00:00-03:00',
+        },
+      );
+      final decoded = jsonDecode(capturedCreateBody!) as Map<String, dynamic>;
+      expect(decoded['activity'], 'livestock');
+      expect(decoded['farm_id'], 1);
+      expect(decoded['territory_area_id'], 4);
+      expect(decoded['plot_id'], 9);
+      expect(decoded['priority'], 'low');
+
+      await api.attachOccurrenceFile(
+        employeeId: '3',
+        occurrenceId: '88',
+        idempotencyKey: 'idem-att',
+        file: http.MultipartFile.fromBytes('file', [1, 2], filename: 'doc.pdf'),
+        kind: 'file',
+      );
+      expect(capturedAttachBody, contains('name="kind"'));
+      expect(capturedAttachBody, contains('file'));
     });
   });
 }
