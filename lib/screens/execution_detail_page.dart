@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 
@@ -15,6 +19,7 @@ import 'package:morro_do_peo/components/media_preview.dart';
 import 'package:morro_do_peo/components/media_source_sheet.dart';
 import 'package:morro_do_peo/components/responsive_body.dart';
 import 'package:morro_do_peo/components/sync_indicator.dart';
+import 'package:morro_do_peo/models/checklist_question_models.dart';
 import 'package:morro_do_peo/models/mobile_api_models.dart';
 import 'package:morro_do_peo/models/queued_media_item.dart';
 import 'package:morro_do_peo/services/local_cache_service.dart';
@@ -42,6 +47,8 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
   String? _error;
   ExecutionDetail? _detail;
   bool _fromCache = false;
+  DateTime? _deviceStartedAt;
+  int _optionShuffleSeed = 1;
 
   // Simple checklist state.
   bool? _simpleBoolean;
@@ -51,7 +58,9 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
   XFile? _simpleVideo;
 
   // Structured checklist state.
-  final Map<String, _QuestionAnswerState> _answers = {};
+  final Map<String, ChecklistAnswerState> _answers = {};
+  final Map<String, TextEditingController> _textControllers = {};
+  final Set<String> _shownInterstitials = {};
 
   @override
   void initState() {
@@ -61,11 +70,28 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
 
   @override
   void dispose() {
-    // Ensure we never leave audio playing when navigating away.
     PrivateAudioPlayer.instance.stop();
     TtsService.instance.stop();
     _notesController.dispose();
+    for (final c in _textControllers.values) {
+      c.dispose();
+    }
+    _textControllers.clear();
     super.dispose();
+  }
+
+  TextEditingController _controllerFor(String key, [String initialText = '']) {
+    return _textControllers.putIfAbsent(
+      key,
+      () => TextEditingController(text: initialText),
+    );
+  }
+
+  void _resetTextControllers() {
+    for (final c in _textControllers.values) {
+      c.dispose();
+    }
+    _textControllers.clear();
   }
 
   PrivateAudioRef? _narrationRef(ExecutionDetail d) {
@@ -107,7 +133,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     }
   }
 
-  Future<void> _playQuestionAudio(_ApiQuestion q) async {
+  Future<void> _playQuestionAudio(ChecklistQuestion q) async {
     await PrivateAudioPlayer.instance.stop();
     if (q.narrationAudio != null) {
       final session = context.read<AppSession>();
@@ -119,7 +145,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       final client = MobileApiClient(
         apiBaseUrl: session.apiBaseUrl.trim(),
         apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
+        employeeCode: session.employeeCode,
         requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
         uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
       );
@@ -136,8 +162,10 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         client.dispose();
       }
     } else {
-      // Fallback to local TTS if no backend audio provided.
-      await TtsService.instance.speak(q.text);
+      final speech = q.audioText.trim().isNotEmpty
+          ? q.audioText
+          : q.localizedText();
+      await TtsService.instance.speak(speech);
     }
   }
 
@@ -147,7 +175,6 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
 
     final ref = _narrationRef(d);
     if (ref == null) {
-      // Fallback to local TTS
       final loc = (d.location ?? '').trim();
       final locText = loc.isEmpty ? '' : '. Local: $loc';
       await TtsService.instance.speak('${d.title}$locText');
@@ -194,6 +221,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           detail.raw,
         ),
       );
+      if (!mounted) return;
       setState(() {
         _detail = detail;
         _fromCache = false;
@@ -202,7 +230,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       });
     } on MobileApiException catch (e) {
       await _fallBackToCache(employeeId, e.message);
-    } catch (e) {
+    } catch (_) {
       await _fallBackToCache(employeeId, 'Falha ao carregar execução.');
     } finally {
       client.dispose();
@@ -214,6 +242,7 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       employeeId,
       widget.executionId,
     );
+    if (!mounted) return;
     if (cached == null) {
       setState(() {
         _error = errorMessage;
@@ -234,44 +263,72 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
   }
 
   void _bootstrapForm(ExecutionDetail d) {
+    _resetTextControllers();
+    _shownInterstitials.clear();
+    _optionShuffleSeed =
+        int.tryParse(d.executionId) ?? DateTime.now().millisecondsSinceEpoch;
+    if (d.status != 'completed') {
+      _deviceStartedAt ??= DateTime.now().toUtc();
+    }
+
     final req = (d.raw['requirements'] is Map)
         ? (d.raw['requirements'] as Map).cast<String, dynamic>()
         : const <String, dynamic>{};
     final requiresBoolean = req['boolean'] == true;
 
+    _simplePhoto = null;
+    _simpleAudio = null;
+    _simpleVideo = null;
+    _notesController.text = (d.raw['notes'] as String?) ?? '';
+    _answers.clear();
+
     if (d.isSimpleBoolean) {
       _simpleBoolean = requiresBoolean ? true : null;
-      _notesController.text = (d.raw['notes'] as String?) ?? '';
-      _simplePhoto = null;
-      _simpleAudio = null;
-      _answers.clear();
       return;
     }
 
     _simpleBoolean = null;
-    _notesController.text = (d.raw['notes'] as String?) ?? '';
-    _simplePhoto = null;
-    _simpleAudio = null;
-    _answers.clear();
-
     final questions = _questionsFrom(d);
     for (final q in questions) {
-      _answers[q.id] = _QuestionAnswerState(questionId: q.id);
+      Object? initialAnswer = q.defaultValue;
+      if (q.answerType == 'repeat' &&
+          q.repeat != null &&
+          initialAnswer == null &&
+          q.repeat!.minItems > 0) {
+        initialAnswer = List.generate(
+          q.repeat!.minItems,
+          (_) => <String, dynamic>{},
+        );
+      }
+      _answers[q.id] = ChecklistAnswerState(
+        questionId: q.id,
+        answer: initialAnswer,
+      );
+      if (initialAnswer != null && (q.isTextType || q.isNumericType)) {
+        _controllerFor(q.id, initialAnswer.toString());
+      }
     }
   }
 
-  // Future<void> _start() => _mutate(
-  //   (api, employeeId, key) => api.markExecutionStarted(
-  //     employeeId: employeeId,
-  //     executionId: widget.executionId,
-  //     idempotencyKey: key,
-  //   ),
-  // );
+  Map<String, Object?> _answersById(List<ChecklistQuestion> questions) {
+    final map = <String, Object?>{};
+    for (final q in questions) {
+      final ans = _answers[q.id]?.answer;
+      if (q.answerType == 'calculated' && (q.formula ?? '').trim().isNotEmpty) {
+        final computed = ChecklistEngine.evaluateFormula(q.formula!, map);
+        if (computed != null) {
+          map[q.id] = computed;
+        }
+      } else {
+        map[q.id] = ans;
+      }
+    }
+    return map;
+  }
 
   Future<void> _complete() async {
     final d = _detail;
-    if (d == null) return;
-    if (_mutating) return;
+    if (d == null || _mutating) return;
 
     final payload = _buildCompletionPayload(d);
     if (payload == null) return;
@@ -299,16 +356,14 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       final client = MobileApiClient(
         apiBaseUrl: session.apiBaseUrl.trim(),
         apiKey: session.apiKey.trim(),
-      employeeCode: session.employeeCode,
+        employeeCode: session.employeeCode,
         requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
         uploadTimeout: Duration(seconds: session.uploadTimeoutSeconds),
       );
       final api = MobileApiServices(client: client);
       try {
         final key = const Uuid().v4();
-        // Prefer the evidence endpoint (production path). If the backend
-        // rejects a request without multipart files, fall back to JSON.
-        try {
+        if (evidence.hasAnyFiles) {
           await api.completeExecutionWithEvidence(
             employeeId: employeeId,
             executionId: widget.executionId,
@@ -322,23 +377,38 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
             audioQuestionIds: evidence.audioQuestionIds,
             videos: evidence.videos,
             videoQuestionIds: evidence.videoQuestionIds,
+            files: evidence.files,
+            fileQuestionIds: evidence.fileQuestionIds,
+            evidenceMetadataJson: evidence.evidenceMetadataJson,
           );
-        } on MobileApiException {
-          await api.completeExecutionJson(
-            employeeId: employeeId,
-            executionId: widget.executionId,
-            idempotencyKey: key,
-            payload: payload,
-          );
+        } else {
+          try {
+            await api.completeExecutionWithEvidence(
+              employeeId: employeeId,
+              executionId: widget.executionId,
+              idempotencyKey: key,
+              payload: payload,
+            );
+          } on MobileApiException catch (e) {
+            // Only fall back to JSON completion when no evidence files exist
+            // and the backend didn't reject with a 422 validation error.
+            if (e.statusCode == 422) rethrow;
+            await api.completeExecutionJson(
+              employeeId: employeeId,
+              executionId: widget.executionId,
+              idempotencyKey: key,
+              payload: payload,
+            );
+          }
         }
       } on SocketException {
         networkFailure = true;
       } on TimeoutException {
         networkFailure = true;
       } on MobileApiException catch (e) {
-        setState(() => _error = e.message);
+        if (mounted) setState(() => _error = e.message);
       } catch (e) {
-        setState(() => _error = 'Falha na operação.');
+        if (mounted) setState(() => _error = 'Falha na operação.');
         debugPrint('Complete failed: $e');
       } finally {
         client.dispose();
@@ -350,7 +420,8 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         payload: payload,
         detail: d,
         employeeId: employeeId,
-        employeeCode: session.employeeCode!,
+        employeeCode: session.employeeCode ?? '',
+        evidenceMetadataJson: evidence.evidenceMetadataJson,
       );
       if (!mounted) return;
       setState(() => _mutating = false);
@@ -369,23 +440,27 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     }
   }
 
-  /// Stages any picked evidence files to disk and enqueues the completion
-  /// call for the offline queue to send once connectivity returns (or the
-  /// backend accepts it — a transient failure above also lands here).
   Future<void> _enqueueCompletion({
     required Map<String, dynamic> payload,
     required ExecutionDetail detail,
     required String employeeId,
     required String employeeCode,
+    String? evidenceMetadataJson,
   }) async {
     final mediaItems = await _buildQueuedMediaItems(detail);
     final basePath = '/employees/$employeeId/executions/${widget.executionId}';
+    final queuedBody = Map<String, dynamic>.from(payload);
+    if (mediaItems.isNotEmpty &&
+        evidenceMetadataJson != null &&
+        evidenceMetadataJson.trim().isNotEmpty) {
+      queuedBody['__evidence_metadata__'] = evidenceMetadataJson.trim();
+    }
     await OfflineQueueService.instance.enqueueApiMutation(
       method: 'POST',
       path: mediaItems.isEmpty
           ? '$basePath/complete'
           : '$basePath/complete-with-evidence',
-      jsonBody: payload,
+      jsonBody: queuedBody,
       mediaItems: mediaItems,
       employeeId: employeeId,
       employeeCode: employeeCode,
@@ -422,37 +497,47 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           ),
         );
       }
-    } else {
-      for (final entry in _answers.entries) {
-        final qid = entry.key;
-        final st = entry.value;
-        if (st.photo != null) {
-          items.add(
-            QueuedMediaItem(
-              stagedPath: await stageFileForQueue(st.photo!.path),
-              fieldName: 'photos',
-              questionId: qid,
-            ),
-          );
-        }
-        if (st.additionalAudio != null) {
-          items.add(
-            QueuedMediaItem(
-              stagedPath: await stageFileForQueue(st.additionalAudio!.path),
-              fieldName: 'audios',
-              questionId: qid,
-            ),
-          );
-        }
-        if (st.video != null) {
-          items.add(
-            QueuedMediaItem(
-              stagedPath: await stageFileForQueue(st.video!.path),
-              fieldName: 'videos',
-              questionId: qid,
-            ),
-          );
-        }
+      return items;
+    }
+
+    for (final q in _visibleQuestions(d)) {
+      final st = _answers[q.id];
+      if (st == null) continue;
+      for (final f in st.photos) {
+        items.add(
+          QueuedMediaItem(
+            stagedPath: await stageFileForQueue(f.path),
+            fieldName: 'photos',
+            questionId: q.id,
+          ),
+        );
+      }
+      for (final f in st.audios) {
+        items.add(
+          QueuedMediaItem(
+            stagedPath: await stageFileForQueue(f.path),
+            fieldName: 'audios',
+            questionId: q.id,
+          ),
+        );
+      }
+      for (final f in st.videos) {
+        items.add(
+          QueuedMediaItem(
+            stagedPath: await stageFileForQueue(f.path),
+            fieldName: 'videos',
+            questionId: q.id,
+          ),
+        );
+      }
+      for (final f in st.files) {
+        items.add(
+          QueuedMediaItem(
+            stagedPath: await stageFileForQueue(f.path),
+            fieldName: 'files',
+            questionId: q.id,
+          ),
+        );
       }
     }
     return items;
@@ -466,6 +551,9 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         : const <String, dynamic>{};
     final requiresBoolean = req['boolean'] == true;
     final notes = _notesController.text.trim();
+    final completedAt = DateTime.now().toUtc().toIso8601String();
+    final startedAt = (_deviceStartedAt ?? DateTime.now().toUtc())
+        .toIso8601String();
 
     if (d.isSimpleBoolean) {
       if (requiresBoolean && _simpleBoolean == null) {
@@ -473,99 +561,77 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         return null;
       }
       return {
+        'device_started_at': startedAt,
+        'device_completed_at': completedAt,
         'boolean_answer': _simpleBoolean,
         'answers': null,
         'notes': notes.isEmpty ? null : notes,
       };
     }
 
-    final questions = _visibleQuestions(d);
+    final allQuestions = _questionsFrom(d);
+    final byId = {for (final q in allQuestions) q.id: q};
+    final answersMap = _answersById(allQuestions);
+    final visible = ChecklistEngine.computeVisibleQuestions(
+      allQuestions,
+      answersMap,
+    );
+
     final answersPayload = <String, dynamic>{};
-    for (final q in questions) {
-      final st = _answers[q.id];
-      if (st == null) continue;
+    for (final q in visible) {
+      if (q.answerType == 'info') continue;
+      final st = _answers[q.id] ?? ChecklistAnswerState(questionId: q.id);
 
-      if (q.required && (st.answer ?? '').trim().isEmpty) {
-        setState(() => _error = 'Responda: ${q.text}');
-        return null;
-      }
-
-      // Number validation: must parse to a finite number.
-      if (q.answerType == 'number' && (st.answer ?? '').trim().isNotEmpty) {
-        final parsed = num.tryParse((st.answer ?? '').trim());
-        if (parsed == null || !parsed.isFinite) {
-          setState(() => _error = 'Informe um número válido: ${q.text}');
-          return null;
-        }
-      }
-
-      // Additional field required?
-      if (q.additionalRequiredWhenAnswer != null &&
-          st.answer == q.additionalRequiredWhenAnswer) {
-        final hasText = (st.additionalText ?? '').trim().isNotEmpty;
-        final hasAudio = st.additionalAudio != null;
-        if (!hasText && !hasAudio) {
-          setState(
-            () => _error =
-                'Preencha o campo adicional: ${q.additionalLabel ?? 'Observação'}',
-          );
-          return null;
-        }
-      }
-
-      // Photo required?
-      if (q.photoRequiredWhenAnswer != null &&
-          st.answer == q.photoRequiredWhenAnswer) {
-        if (st.photo == null) {
-          setState(
-            () => _error = 'Envie a foto solicitada: ${q.photoLabel ?? q.text}',
-          );
-          return null;
-        }
-      }
-
-      // Modern evidenceRequests (photo/audio/video) validation.
-      if (q.evidenceRequired('photo', st.answer) && st.photo == null) {
-        setState(
-          () => _error =
-              'Envie a foto solicitada: ${q.evidenceRequestFor('photo')?.label ?? q.text}',
+      if (q.answerType == 'calculated' && (q.formula ?? '').trim().isNotEmpty) {
+        final computed = ChecklistEngine.evaluateFormula(
+          q.formula!,
+          answersMap,
         );
-        return null;
+        if (computed != null) {
+          answersPayload[q.id] = {
+            'answer': computed,
+            'additional_text': null,
+          };
+        }
+        continue;
       }
-      if (q.evidenceRequired('audio', st.answer) &&
-          st.additionalAudio == null) {
-        setState(
-          () => _error =
-              'Envie o áudio solicitado: ${q.evidenceRequestFor('audio')?.label ?? q.text}',
-        );
-        return null;
-      }
-      if (q.evidenceRequired('video', st.answer) && st.video == null) {
-        setState(
-          () => _error =
-              'Envie o vídeo solicitado: ${q.evidenceRequestFor('video')?.label ?? q.text}',
-        );
+
+      final validationErr = ChecklistEngine.validateAnswer(
+        q,
+        st,
+        answersMap,
+        questionsById: byId,
+      );
+      if (validationErr != null) {
+        setState(() => _error = validationErr);
         return null;
       }
 
-      // Level required?
-      if (q.levelRequired && (st.levelValue == null)) {
-        setState(() => _error = 'Selecione o nível: ${q.levelLabel ?? q.text}');
-        return null;
-      }
-      if (q.levelRequiredWhenAnswer != null &&
-          st.answer == q.levelRequiredWhenAnswer &&
-          st.levelValue == null) {
-        setState(() => _error = 'Selecione o nível: ${q.levelLabel ?? q.text}');
-        return null;
+      if (q.isMediaAnswerType) {
+        final hasMedia = st.photos.isNotEmpty ||
+            st.audios.isNotEmpty ||
+            st.videos.isNotEmpty ||
+            st.files.isNotEmpty;
+        if (!hasMedia && ChecklistEngine.isValueEmpty(st.answer)) continue;
+        answersPayload[q.id] = {
+          'answer': st.answer ?? 'attached',
+          'additional_text': (st.additionalText ?? '').trim().isEmpty
+              ? null
+              : st.additionalText!.trim(),
+        };
+        continue;
       }
 
-      if ((st.answer ?? '').trim().isEmpty) continue;
+      if (ChecklistEngine.isValueEmpty(st.answer)) continue;
 
-      // Send numeric answers as JSON numbers.
       final Object answerValue;
-      if (q.answerType == 'number') {
-        answerValue = num.parse((st.answer ?? '').trim());
+      if (q.isNumericType) {
+        final parsed = num.parse(
+          st.answer.toString().trim().replaceAll(',', '.'),
+        );
+        answerValue = (q.answerType == 'integer' || q.answerType == 'counter')
+            ? parsed.toInt()
+            : parsed;
       } else {
         answerValue = st.answer!;
       }
@@ -576,15 +642,13 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
             ? null
             : st.additionalText!.trim(),
       };
-
-      // Only include `level` when the user selected one.
-      // Some backend validators treat the presence of the key (even null) as
-      // "level provided", which fails for questions that don't request it.
       if (st.levelValue != null) answerMap['level'] = st.levelValue;
       answersPayload[q.id] = answerMap;
     }
 
     return {
+      'device_started_at': startedAt,
+      'device_completed_at': completedAt,
       'boolean_answer': null,
       'answers': answersPayload,
       'notes': notes.isEmpty ? null : notes,
@@ -609,6 +673,9 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     final audioQuestionIds = <String>[];
     final videos = <http.MultipartFile>[];
     final videoQuestionIds = <String>[];
+    final files = <http.MultipartFile>[];
+    final fileQuestionIds = <String>[];
+    final metadataList = <Map<String, dynamic>>[];
 
     try {
       if (d.isSimpleBoolean) {
@@ -631,6 +698,13 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
             setState(() => _error = 'Falha ao ler a foto selecionada.');
             return null;
           }
+          metadataList.add({
+            'kind': 'photo',
+            'filename': _simplePhoto!.name,
+            ...EvidenceCaptureMetadata(
+              capturedAt: DateTime.now().toUtc(),
+            ).toJson(),
+          });
         }
         if (_simpleAudio != null) {
           audio = await _multipartFromXFile('audio', _simpleAudio!);
@@ -638,6 +712,13 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
             setState(() => _error = 'Falha ao ler o áudio selecionado.');
             return null;
           }
+          metadataList.add({
+            'kind': 'audio',
+            'filename': _simpleAudio!.name,
+            ...EvidenceCaptureMetadata(
+              capturedAt: DateTime.now().toUtc(),
+            ).toJson(),
+          });
         }
         if (_simpleVideo != null) {
           final mp = await _multipartFromXFile('videos', _simpleVideo!);
@@ -647,6 +728,13 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           }
           videos.add(mp);
           videoQuestionIds.add('');
+          metadataList.add({
+            'kind': 'video',
+            'filename': _simpleVideo!.name,
+            ...EvidenceCaptureMetadata(
+              capturedAt: DateTime.now().toUtc(),
+            ).toJson(),
+          });
         }
 
         return _EvidenceParts(
@@ -658,43 +746,87 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
           audioQuestionIds: audioQuestionIds,
           videos: videos,
           videoQuestionIds: videoQuestionIds,
+          files: files,
+          fileQuestionIds: fileQuestionIds,
+          evidenceMetadataJson:
+              metadataList.isEmpty ? null : jsonEncode(metadataList),
         );
       }
 
-      final questions = _visibleQuestions(d);
-      for (final q in questions) {
+      for (final q in _visibleQuestions(d)) {
         final st = _answers[q.id];
         if (st == null) continue;
 
-        if (st.photo != null) {
-          final mp = await _multipartFromXFile('photos', st.photo!);
-          if (mp != null) {
-            photos.add(mp);
-            photoQuestionIds.add(q.id);
-          } else {
+        for (final f in st.photos) {
+          final mp = await _multipartFromXFile('photos', f);
+          if (mp == null) {
             setState(() => _error = 'Falha ao ler a foto selecionada.');
             return null;
           }
+          photos.add(mp);
+          photoQuestionIds.add(q.id);
+          final meta = st.captureMetadataByPath[f.path] ??
+              EvidenceCaptureMetadata(capturedAt: DateTime.now().toUtc());
+          metadataList.add({
+            'question_id': q.id,
+            'kind': 'photo',
+            'filename': f.name,
+            ...meta.toJson(),
+          });
         }
-        if (st.additionalAudio != null) {
-          final mp = await _multipartFromXFile('audios', st.additionalAudio!);
-          if (mp != null) {
-            audios.add(mp);
-            audioQuestionIds.add(q.id);
-          } else {
+
+        for (final f in st.audios) {
+          final mp = await _multipartFromXFile('audios', f);
+          if (mp == null) {
             setState(() => _error = 'Falha ao ler o áudio selecionado.');
             return null;
           }
+          audios.add(mp);
+          audioQuestionIds.add(q.id);
+          final meta = st.captureMetadataByPath[f.path] ??
+              EvidenceCaptureMetadata(capturedAt: DateTime.now().toUtc());
+          metadataList.add({
+            'question_id': q.id,
+            'kind': 'audio',
+            'filename': f.name,
+            ...meta.toJson(),
+          });
         }
-        if (st.video != null) {
-          final mp = await _multipartFromXFile('videos', st.video!);
-          if (mp != null) {
-            videos.add(mp);
-            videoQuestionIds.add(q.id);
-          } else {
+
+        for (final f in st.videos) {
+          final mp = await _multipartFromXFile('videos', f);
+          if (mp == null) {
             setState(() => _error = 'Falha ao ler o vídeo selecionado.');
             return null;
           }
+          videos.add(mp);
+          videoQuestionIds.add(q.id);
+          final meta = st.captureMetadataByPath[f.path] ??
+              EvidenceCaptureMetadata(capturedAt: DateTime.now().toUtc());
+          metadataList.add({
+            'question_id': q.id,
+            'kind': 'video',
+            'filename': f.name,
+            ...meta.toJson(),
+          });
+        }
+
+        for (final f in st.files) {
+          final mp = await _multipartFromXFile('files', f);
+          if (mp == null) {
+            setState(() => _error = 'Falha ao ler o arquivo selecionado.');
+            return null;
+          }
+          files.add(mp);
+          fileQuestionIds.add(q.id);
+          final meta = st.captureMetadataByPath[f.path] ??
+              EvidenceCaptureMetadata(capturedAt: DateTime.now().toUtc());
+          metadataList.add({
+            'question_id': q.id,
+            'kind': 'file',
+            'filename': f.name,
+            ...meta.toJson(),
+          });
         }
       }
     } catch (e) {
@@ -712,6 +844,10 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
       audioQuestionIds: audioQuestionIds,
       videos: videos,
       videoQuestionIds: videoQuestionIds,
+      files: files,
+      fileQuestionIds: fileQuestionIds,
+      evidenceMetadataJson:
+          metadataList.isEmpty ? null : jsonEncode(metadataList),
     );
   }
 
@@ -736,13 +872,249 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     }
   }
 
+  Future<void> _showReferenceAsset(String assetId) async {
+    final session = context.read<AppSession>();
+    final client = MobileApiClient(
+      apiBaseUrl: session.apiBaseUrl.trim(),
+      apiKey: session.apiKey.trim(),
+      employeeCode: session.employeeCode,
+      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
+    );
+    final api = MobileApiServices(client: client);
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+    try {
+      final bytes = await api.downloadReferenceAsset(
+        assetId: assetId,
+        taskId: widget.executionId,
+      );
+      if (!mounted) return;
+      Navigator.pop(context);
+      await showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AppBar(
+                automaticallyImplyLeading: false,
+                title: const Text('Imagem de referência'),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              InteractiveViewer(
+                child: Image.memory(
+                  bytes,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Padding(
+                    padding: EdgeInsets.all(24),
+                    child: Text('Pré-visualização indisponível para este arquivo.'),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erro ao abrir referência: $e')),
+      );
+    } finally {
+      client.dispose();
+    }
+  }
+
+  Future<void> _maybeShowInterstitial(
+    ChecklistQuestion q,
+    Object? answer,
+  ) async {
+    final inter = q.interstitial;
+    if (inter == null || answer == null) return;
+    if (answer.toString() != inter.whenAnswer) return;
+    final key = '${q.id}::${inter.id ?? inter.whenAnswer}';
+    if (_shownInterstitials.contains(key)) return;
+    _shownInterstitials.add(key);
+
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Atenção'),
+        content: Text(inter.message),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(inter.buttonLabel),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openBarcodeScanner(ChecklistQuestion q) async {
+    final scanned = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        var handled = false;
+        return Dialog(
+          insetPadding: const EdgeInsets.all(16),
+          child: SizedBox(
+            height: 360,
+            child: Column(
+              children: [
+                AppBar(
+                  automaticallyImplyLeading: false,
+                  title: const Text('Ler código'),
+                  actions: [
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(context),
+                    ),
+                  ],
+                ),
+                Expanded(
+                  child: MobileScanner(
+                    onDetect: (capture) {
+                      if (handled) return;
+                      final val = capture.barcodes.isEmpty
+                          ? null
+                          : capture.barcodes.first.rawValue;
+                      if (val != null && val.trim().isNotEmpty) {
+                        handled = true;
+                        Navigator.pop(context, val.trim());
+                      }
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted || scanned == null) return;
+    _controllerFor(q.id).text = scanned;
+    final prev = _answers[q.id] ?? ChecklistAnswerState(questionId: q.id);
+    setState(() {
+      _answers[q.id] = prev.copyWith(answer: scanned);
+    });
+  }
+
+  Future<void> _openSignaturePad(ChecklistQuestion q) async {
+    final points = <List<Offset>>[];
+    final savedBytes = await showDialog<List<int>>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Assinatura'),
+              content: SizedBox(
+                width: 300,
+                height: 200,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border.all(color: AppColors.brandBorder),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: GestureDetector(
+                    onPanStart: (d) => setDialogState(() {
+                      points.add([d.localPosition]);
+                    }),
+                    onPanUpdate: (d) => setDialogState(() {
+                      if (points.isNotEmpty) {
+                        points.last.add(d.localPosition);
+                      }
+                    }),
+                    child: CustomPaint(
+                      painter: _SignaturePainter(points),
+                      size: const Size(300, 200),
+                    ),
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => setDialogState(() => points.clear()),
+                  child: const Text('Limpar'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    if (points.isEmpty) return;
+                    final recorder = ui.PictureRecorder();
+                    final canvas = Canvas(recorder);
+                    canvas.drawRect(
+                      const Rect.fromLTWH(0, 0, 300, 200),
+                      Paint()..color = Colors.white,
+                    );
+                    _SignaturePainter(points).paint(
+                      canvas,
+                      const Size(300, 200),
+                    );
+                    final picture = recorder.endRecording();
+                    final img = await picture.toImage(300, 200);
+                    final byteData = await img.toByteData(
+                      format: ui.ImageByteFormat.png,
+                    );
+                    if (!context.mounted) return;
+                    Navigator.pop(
+                      context,
+                      byteData?.buffer.asUint8List().toList(),
+                    );
+                  },
+                  child: const Text('Confirmar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (savedBytes == null || savedBytes.isEmpty) return;
+    final dir = await getTemporaryDirectory();
+    final file = File(
+      '${dir.path}/sig_${q.id}_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+    await file.writeAsBytes(savedBytes);
+    final xfile = XFile(file.path, name: 'assinatura_${q.id}.png');
+    if (!mounted) return;
+    final prev = _answers[q.id] ?? ChecklistAnswerState(questionId: q.id);
+    final metaMap = Map<String, EvidenceCaptureMetadata>.from(
+      prev.captureMetadataByPath,
+    );
+    metaMap[xfile.path] = EvidenceCaptureMetadata(
+      capturedAt: DateTime.now().toUtc(),
+    );
+    setState(() {
+      _answers[q.id] = prev.copyWith(
+        answer: 'signed',
+        photos: [xfile],
+        captureMetadataByPath: metaMap,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final session = context.watch<AppSession>();
     final d = _detail;
-
     final status = d?.status ?? '';
-    // final canStart = status == 'pending' || status == 'overdue';
     final canComplete =
         status == 'in_progress' || status == 'pending' || status == 'overdue';
 
@@ -791,25 +1163,6 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                 ),
                 child: Row(
                   children: [
-                    // if (canStart) ...[
-                    //   Expanded(
-                    //     child: FilledButton.icon(
-                    //       onPressed: _mutating ? null : _start,
-                    //       icon: Icon(
-                    //         Icons.play_arrow,
-                    //         color: theme.colorScheme.onPrimary,
-                    //       ),
-                    //       label: Text(
-                    //         'Iniciar',
-                    //         style: theme.textTheme.titleSmall?.copyWith(
-                    //           fontWeight: FontWeight.w900,
-                    //           color: theme.colorScheme.onPrimary,
-                    //         ),
-                    //       ),
-                    //     ),
-                    //   ),
-                    //   const SizedBox(width: AppSpacing.md),
-                    // ],
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: (!canComplete || _mutating)
@@ -849,7 +1202,9 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                       const SizedBox(height: AppSpacing.md),
                     ],
                     if (d != null) ...[
-                      if ((d.location ?? '').trim().isNotEmpty)
+                      if ((d.location ?? '').trim().isNotEmpty ||
+                          (d.shiftLabel ?? '').trim().isNotEmpty ||
+                          d.isFloating)
                         Container(
                           padding: const EdgeInsets.all(AppSpacing.md),
                           decoration: BoxDecoration(
@@ -872,7 +1227,13 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                               const SizedBox(width: AppSpacing.sm),
                               Expanded(
                                 child: Text(
-                                  d.location!,
+                                  [
+                                    if ((d.location ?? '').trim().isNotEmpty)
+                                      d.location!.trim(),
+                                    if ((d.shiftLabel ?? '').trim().isNotEmpty)
+                                      d.shiftLabel!.trim(),
+                                    if (d.isFloating) 'Checklist avulso',
+                                  ].join(' · '),
                                   style: theme.textTheme.titleSmall?.copyWith(
                                     fontWeight: FontWeight.w900,
                                   ),
@@ -890,16 +1251,16 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                                 ? _CompletedExecutionView(
                                     detail: d,
                                     questions: _questionsFrom(d),
-                                    origin: context.read<AppSession>().origin,
-                                    authHeaders: {
-                                      'Authorization':
-                                          'Bearer ${context.read<AppSession>().apiKey}',
-                                    },
+                                    origin: session.origin,
+                                    authHeaders: session.mediaAuthHeaders,
                                     onPlayAudio: _playAudioRef,
                                   )
                                 : _ExecutionForm(
                                     detail: d,
+                                    questions: _questionsFrom(d),
+                                    optionShuffleSeed: _optionShuffleSeed,
                                     notesController: _notesController,
+                                    controllerFor: _controllerFor,
                                     onSpeakQuestion: _playQuestionAudio,
                                     simpleBoolean: _simpleBoolean,
                                     onSimpleBooleanChanged: (v) =>
@@ -927,55 +1288,31 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
                                             setState(() => _simpleVideo = file);
                                           },
                                     answers: _answers,
-                                    onPickQuestionPhoto: _mutating
+                                    onAddQuestionPhoto: _mutating
                                         ? null
-                                        : (questionId) async {
-                                            final file = await _pickImage();
-                                            if (file == null) return;
-                                            setState(
-                                              () => _answers[questionId] =
-                                                  (_answers[questionId] ??
-                                                          _QuestionAnswerState(
-                                                            questionId:
-                                                                questionId,
-                                                          ))
-                                                      .copyWith(photo: file),
-                                            );
-                                          },
-                                    onQuestionAudioChanged: _mutating
+                                        : (q) => _addQuestionMedia(q, 'photo'),
+                                    onAddQuestionAudio: _mutating
                                         ? null
-                                        : (questionId, file) {
-                                            setState(
-                                              () => _answers[questionId] =
-                                                  (_answers[questionId] ??
-                                                          _QuestionAnswerState(
-                                                            questionId:
-                                                                questionId,
-                                                          ))
-                                                      .copyWith(
-                                                        additionalAudio: file,
-                                                      ),
-                                            );
-                                          },
-                                    onPickQuestionVideo: _mutating
+                                        : (q, file) =>
+                                            _setQuestionRecordedAudio(q, file),
+                                    onAddQuestionVideo: _mutating
                                         ? null
-                                        : (questionId) async {
-                                            final file = await _pickVideo();
-                                            if (file == null) return;
-                                            setState(
-                                              () => _answers[questionId] =
-                                                  (_answers[questionId] ??
-                                                          _QuestionAnswerState(
-                                                            questionId:
-                                                                questionId,
-                                                          ))
-                                                      .copyWith(video: file),
-                                            );
-                                          },
-                                    onAnswerChanged: (questionId, next) =>
-                                        setState(
-                                          () => _answers[questionId] = next,
-                                        ),
+                                        : (q) => _addQuestionMedia(q, 'video'),
+                                    onAddQuestionFile: _mutating
+                                        ? null
+                                        : (q) => _addQuestionMedia(q, 'file'),
+                                    onRemoveMedia: _mutating
+                                        ? null
+                                        : _removeQuestionMedia,
+                                    onOpenReference: _showReferenceAsset,
+                                    onScanBarcode: _openBarcodeScanner,
+                                    onOpenSignature: _openSignaturePad,
+                                    onAnswerChanged: (q, next) {
+                                      setState(() => _answers[q.id] = next);
+                                      unawaited(
+                                        _maybeShowInterstitial(q, next.answer),
+                                      );
+                                    },
                                   )),
                     ),
                   ],
@@ -983,6 +1320,137 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _addQuestionMedia(ChecklistQuestion q, String kind) async {
+    XFile? picked;
+    if (kind == 'photo') {
+      picked = await _pickImage();
+    } else if (kind == 'video') {
+      picked = await _pickVideo();
+    } else {
+      picked = await _pickImage();
+    }
+    if (picked == null || !mounted) return;
+
+    final prev = _answers[q.id] ?? ChecklistAnswerState(questionId: q.id);
+    final reqObj = q.evidenceRequestFor(kind);
+    final maxCount = q.isMediaAnswerType
+        ? q.maxFiles
+        : (reqObj?.maxCount ?? 5);
+
+    final metaMap = Map<String, EvidenceCaptureMetadata>.from(
+      prev.captureMetadataByPath,
+    );
+    metaMap[picked.path] = EvidenceCaptureMetadata(
+      capturedAt: DateTime.now().toUtc(),
+    );
+
+    if (kind == 'photo') {
+      final list = List<XFile>.from(prev.photos);
+      if (list.length >= maxCount) list.removeAt(0);
+      list.add(picked);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          photos: list,
+          answer: q.isMediaAnswerType ? 'attached' : prev.answer,
+          captureMetadataByPath: metaMap,
+        );
+      });
+    } else if (kind == 'video') {
+      final list = List<XFile>.from(prev.videos);
+      if (list.length >= maxCount) list.removeAt(0);
+      list.add(picked);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          videos: list,
+          answer: q.isMediaAnswerType ? 'attached' : prev.answer,
+          captureMetadataByPath: metaMap,
+        );
+      });
+    } else {
+      final list = List<XFile>.from(prev.files);
+      if (list.length >= maxCount) list.removeAt(0);
+      list.add(picked);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          files: list,
+          answer: q.isMediaAnswerType ? 'attached' : prev.answer,
+          captureMetadataByPath: metaMap,
+        );
+      });
+    }
+  }
+
+  void _setQuestionRecordedAudio(ChecklistQuestion q, XFile? file) {
+    final prev = _answers[q.id] ?? ChecklistAnswerState(questionId: q.id);
+    if (file == null) {
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          audios: const [],
+          answer: q.isMediaAnswerType ? null : prev.answer,
+        );
+      });
+      return;
+    }
+    final reqObj = q.evidenceRequestFor('audio');
+    final maxCount = q.isMediaAnswerType
+        ? q.maxFiles
+        : (reqObj?.maxCount ?? 5);
+    final list = List<XFile>.from(prev.audios);
+    if (list.length >= maxCount) list.removeAt(0);
+    list.add(file);
+    final metaMap = Map<String, EvidenceCaptureMetadata>.from(
+      prev.captureMetadataByPath,
+    );
+    metaMap[file.path] = EvidenceCaptureMetadata(
+      capturedAt: DateTime.now().toUtc(),
+    );
+    setState(() {
+      _answers[q.id] = prev.copyWith(
+        audios: list,
+        answer: q.isMediaAnswerType ? 'attached' : prev.answer,
+        captureMetadataByPath: metaMap,
+      );
+    });
+  }
+
+  void _removeQuestionMedia(ChecklistQuestion q, String kind, int index) {
+    final prev = _answers[q.id];
+    if (prev == null) return;
+    if (kind == 'photo') {
+      final list = List<XFile>.from(prev.photos)..removeAt(index);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          photos: list,
+          answer: (q.isMediaAnswerType && list.isEmpty) ? null : prev.answer,
+        );
+      });
+    } else if (kind == 'audio') {
+      final list = List<XFile>.from(prev.audios)..removeAt(index);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          audios: list,
+          answer: (q.isMediaAnswerType && list.isEmpty) ? null : prev.answer,
+        );
+      });
+    } else if (kind == 'video') {
+      final list = List<XFile>.from(prev.videos)..removeAt(index);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          videos: list,
+          answer: (q.isMediaAnswerType && list.isEmpty) ? null : prev.answer,
+        );
+      });
+    } else {
+      final list = List<XFile>.from(prev.files)..removeAt(index);
+      setState(() {
+        _answers[q.id] = prev.copyWith(
+          files: list,
+          answer: (q.isMediaAnswerType && list.isEmpty) ? null : prev.answer,
+        );
+      });
+    }
   }
 
   Future<XFile?> _pickImage() async {
@@ -1011,38 +1479,46 @@ class _ExecutionDetailPageState extends State<ExecutionDetailPage> {
     }
   }
 
-  List<_ApiQuestion> _questionsFrom(ExecutionDetail d) {
+  List<ChecklistQuestion> _questionsFrom(ExecutionDetail d) {
     final raw = d.raw['questions'];
     if (raw is! List) return const [];
-    final out = <_ApiQuestion>[];
+    final out = <ChecklistQuestion>[];
     for (final it in raw) {
-      // Avoid duplicating items (Map<String, dynamic> is also a Map).
       if (it is Map<String, dynamic>) {
-        out.add(_ApiQuestion.fromJson(it));
+        out.add(ChecklistQuestion.fromJson(it));
       } else if (it is Map) {
-        out.add(_ApiQuestion.fromJson(it.cast<String, dynamic>()));
+        out.add(ChecklistQuestion.fromJson(it.cast<String, dynamic>()));
       }
     }
     return out;
   }
 
-  List<_ApiQuestion> _visibleQuestions(ExecutionDetail d) {
+  List<ChecklistQuestion> _visibleQuestions(ExecutionDetail d) {
     final all = _questionsFrom(d);
-    return all.where((q) => _isQuestionVisible(q)).toList();
+    return ChecklistEngine.computeVisibleQuestions(all, _answersById(all));
+  }
+}
+
+class _SignaturePainter extends CustomPainter {
+  final List<List<Offset>> strokes;
+  const _SignaturePainter(this.strokes);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = Colors.black
+      ..strokeWidth = 3.0
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    for (final stroke in strokes) {
+      for (var i = 0; i < stroke.length - 1; i++) {
+        canvas.drawLine(stroke[i], stroke[i + 1], paint);
+      }
+    }
   }
 
-  bool _isQuestionVisible(_ApiQuestion q) {
-    bool condOne(_DisplayCond c) =>
-        (_answers[c.questionId]?.answer ?? '') == c.answer;
-
-    final hasDisplayWhen = q.displayWhen != null;
-    final hasAny = q.displayWhenAny.isNotEmpty;
-    if (!hasDisplayWhen && !hasAny) return true;
-
-    final oneOk = !hasDisplayWhen || condOne(q.displayWhen!);
-    final anyOk = !hasAny || q.displayWhenAny.any(condOne);
-    return oneOk && anyOk;
-  }
+  @override
+  bool shouldRepaint(covariant _SignaturePainter oldDelegate) => true;
 }
 
 @immutable
@@ -1055,6 +1531,9 @@ class _EvidenceParts {
   final List<String> audioQuestionIds;
   final List<http.MultipartFile> videos;
   final List<String> videoQuestionIds;
+  final List<http.MultipartFile> files;
+  final List<String> fileQuestionIds;
+  final String? evidenceMetadataJson;
 
   const _EvidenceParts({
     required this.photo,
@@ -1065,319 +1544,27 @@ class _EvidenceParts {
     required this.audioQuestionIds,
     required this.videos,
     required this.videoQuestionIds,
-  });
-}
-
-@immutable
-class _QuestionAnswerState {
-  final String questionId;
-  final String? answer;
-  final String? additionalText;
-  final Object? levelValue;
-  final XFile? photo;
-  final XFile? additionalAudio;
-  final XFile? video;
-
-  const _QuestionAnswerState({
-    required this.questionId,
-    this.answer,
-    this.additionalText,
-    this.levelValue,
-    this.photo,
-    this.additionalAudio,
-    this.video,
+    required this.files,
+    required this.fileQuestionIds,
+    this.evidenceMetadataJson,
   });
 
-  /// Use [_absent] as the default for nullable XFile/String fields so that
-  /// passing `null` explicitly clears the value (workaround for Dart's lack
-  /// of a built-in absent/present distinction in copyWith patterns).
-  static const Object _absent = Object();
-
-  _QuestionAnswerState copyWith({
-    String? answer,
-    String? additionalText,
-    Object? levelValue,
-    Object? photo = _absent,
-    Object? additionalAudio = _absent,
-    Object? video = _absent,
-  }) => _QuestionAnswerState(
-    questionId: questionId,
-    answer: answer ?? this.answer,
-    additionalText: additionalText ?? this.additionalText,
-    levelValue: levelValue ?? this.levelValue,
-    photo: identical(photo, _absent) ? this.photo : photo as XFile?,
-    additionalAudio: identical(additionalAudio, _absent)
-        ? this.additionalAudio
-        : additionalAudio as XFile?,
-    video: identical(video, _absent) ? this.video : video as XFile?,
-  );
-}
-
-@immutable
-class _DisplayCond {
-  final String questionId;
-  final String answer;
-  const _DisplayCond({required this.questionId, required this.answer});
-
-  factory _DisplayCond.fromJson(Map<String, dynamic> json) => _DisplayCond(
-    questionId:
-        (json['questionId'] as String?) ??
-        (json['question_id'] as String?) ??
-        '',
-    answer: (json['answer'] as String?) ?? '',
-  );
-}
-
-@immutable
-class _ApiQuestion {
-  final String id;
-  final String text;
-  final List<String> options;
-  final bool required;
-  final String? answerType;
-  final String? alertWhenAnswer;
-  final String? alertMessage;
-  final String? stage;
-  final String? block;
-
-  final String? additionalLabel;
-  final String? additionalRequiredWhenAnswer;
-
-  final String? photoLabel;
-  final String? photoRequiredWhenAnswer;
-
-  final String? levelLabel;
-  final bool levelRequired;
-  final String? levelRequiredWhenAnswer;
-  final List<_LevelOption> levelOptions;
-
-  final _DisplayCond? displayWhen;
-  final List<_DisplayCond> displayWhenAny;
-
-  /// Optional narration/prompt audio for this specific question.
-  final PrivateAudioRef? narrationAudio;
-
-  /// Modern evidence requests (photo/audio/video) declared by the backend.
-  final List<_EvidenceRequest> evidenceRequests;
-
-  const _ApiQuestion({
-    required this.id,
-    required this.text,
-    required this.options,
-    required this.required,
-    required this.answerType,
-    required this.alertWhenAnswer,
-    required this.alertMessage,
-    required this.stage,
-    required this.block,
-    required this.additionalLabel,
-    required this.additionalRequiredWhenAnswer,
-    required this.photoLabel,
-    required this.photoRequiredWhenAnswer,
-    required this.levelLabel,
-    required this.levelRequired,
-    required this.levelRequiredWhenAnswer,
-    required this.levelOptions,
-    required this.displayWhen,
-    required this.displayWhenAny,
-    required this.narrationAudio,
-    required this.evidenceRequests,
-  });
-
-  /// True when the given evidence kind (photo/audio/video) is required for the
-  /// selected answer, or when it's required and there is no per-answer filter.
-  bool evidenceRequired(String kind, String? answer) {
-    for (final r in evidenceRequests) {
-      if (r.kind != kind) continue;
-      if (!r.required) continue;
-      if (r.whenAnswers.isEmpty) return true;
-      if (answer != null && r.whenAnswers.contains(answer)) return true;
-    }
-    return false;
-  }
-
-  /// True when the evidence kind should be offered/collected for the selected
-  /// answer (whether required or not).
-  bool evidenceOffered(String kind, String? answer) {
-    for (final r in evidenceRequests) {
-      if (r.kind != kind) continue;
-      if (r.whenAnswers.isEmpty) return true;
-      if (answer != null && r.whenAnswers.contains(answer)) return true;
-    }
-    return false;
-  }
-
-  _EvidenceRequest? evidenceRequestFor(String kind) {
-    for (final r in evidenceRequests) {
-      if (r.kind == kind) return r;
-    }
-    return null;
-  }
-
-  static PrivateAudioRef? _parseAudioRef(Object? raw) {
-    if (raw is! Map) return null;
-    final map = raw.cast<String, dynamic>();
-    final sha = (map['sha256'] as String?) ?? '';
-    final url = (map['url'] as String?) ?? '';
-    if (sha.trim().isEmpty || url.trim().isEmpty) return null;
-    return PrivateAudioRef(sha256: sha.trim(), url: url.trim());
-  }
-
-  factory _ApiQuestion.fromJson(Map<String, dynamic> json) {
-    // Question-level narration audio may come under a few keys depending on the backend.
-    final narrationAudio =
-        _parseAudioRef(json['narration_audio']) ??
-        _parseAudioRef(json['narrationAudio']) ??
-        _parseAudioRef(json['audio']);
-    final add = (json['additionalField'] is Map)
-        ? (json['additionalField'] as Map).cast<String, dynamic>()
-        : const <String, dynamic>{};
-    final photo = (json['photoRequest'] is Map)
-        ? (json['photoRequest'] as Map).cast<String, dynamic>()
-        : const <String, dynamic>{};
-    final level = (json['level'] is Map)
-        ? (json['level'] as Map).cast<String, dynamic>()
-        : const <String, dynamic>{};
-
-    final displayWhen = (json['displayWhen'] is Map)
-        ? _DisplayCond.fromJson(
-            (json['displayWhen'] as Map).cast<String, dynamic>(),
-          )
-        : null;
-    final displayWhenAnyRaw = json['displayWhenAny'];
-    final displayWhenAny = <_DisplayCond>[];
-    if (displayWhenAnyRaw is List) {
-      for (final it in displayWhenAnyRaw) {
-        // Avoid duplicating items (Map<String, dynamic> is also a Map).
-        if (it is Map<String, dynamic>) {
-          displayWhenAny.add(_DisplayCond.fromJson(it));
-        } else if (it is Map) {
-          displayWhenAny.add(_DisplayCond.fromJson(it.cast<String, dynamic>()));
-        }
-      }
-    }
-
-    final evidenceRequests = <_EvidenceRequest>[];
-    final evReqRaw = json['evidenceRequests'];
-    if (evReqRaw is List) {
-      for (final it in evReqRaw) {
-        Map<String, dynamic>? m;
-        if (it is Map<String, dynamic>) {
-          m = it;
-        } else if (it is Map) {
-          m = it.cast<String, dynamic>();
-        }
-        if (m != null) evidenceRequests.add(_EvidenceRequest.fromJson(m));
-      }
-    }
-
-    final levelOptions = <_LevelOption>[];
-    final levelOptionsRaw = level['options'];
-    if (levelOptionsRaw is List) {
-      for (final it in levelOptionsRaw) {
-        // Avoid duplicating items (Map<String, dynamic> is also a Map).
-        if (it is Map<String, dynamic>) {
-          levelOptions.add(_LevelOption.fromJson(it));
-        } else if (it is Map) {
-          levelOptions.add(_LevelOption.fromJson(it.cast<String, dynamic>()));
-        }
-      }
-    }
-
-    // Defensive: ensure dropdown options are unique by `value`.
-    // Flutter's DropdownButton asserts when multiple items share the same value.
-    final uniqueLevelOptionsByValue = <Object, _LevelOption>{};
-    for (final opt in levelOptions) {
-      uniqueLevelOptionsByValue.putIfAbsent(opt.value, () => opt);
-    }
-
-    return _ApiQuestion(
-      id: (json['id'] as String?) ?? '',
-      text: (json['text'] as String?) ?? '',
-      options: (json['options'] is List)
-          ? (json['options'] as List).whereType<String>().toList()
-          : const [],
-      required: json['required'] == true,
-      answerType: json['answerType'] as String?,
-      alertWhenAnswer: json['alertWhenAnswer'] as String?,
-      alertMessage: json['alertMessage'] as String?,
-      stage: json['stage'] as String?,
-      block: json['block'] as String?,
-      additionalLabel: add['label'] as String?,
-      additionalRequiredWhenAnswer: add['requiredWhenAnswer'] as String?,
-      photoLabel: photo['label'] as String?,
-      photoRequiredWhenAnswer: photo['requiredWhenAnswer'] as String?,
-      levelLabel: level['label'] as String?,
-      levelRequired: level['required'] == true,
-      levelRequiredWhenAnswer: level['requiredWhenAnswer'] as String?,
-      levelOptions: uniqueLevelOptionsByValue.values.toList(growable: false),
-      displayWhen: displayWhen,
-      displayWhenAny: displayWhenAny,
-      narrationAudio: narrationAudio,
-      evidenceRequests: evidenceRequests,
-    );
-  }
-}
-
-@immutable
-class _EvidenceRequest {
-  final String kind; // 'photo' | 'audio' | 'video'
-  final bool required;
-  final List<String> whenAnswers;
-  final String? label;
-  final String? instruction;
-
-  const _EvidenceRequest({
-    required this.kind,
-    required this.required,
-    required this.whenAnswers,
-    required this.label,
-    required this.instruction,
-  });
-
-  factory _EvidenceRequest.fromJson(Map<String, dynamic> json) {
-    final wa = <String>[];
-    final raw = json['whenAnswers'];
-    if (raw is List) {
-      for (final e in raw) {
-        if (e is String) wa.add(e);
-      }
-    }
-    return _EvidenceRequest(
-      kind: (json['kind'] as String?)?.trim().toLowerCase() ?? '',
-      required: json['required'] == true,
-      whenAnswers: wa,
-      label: json['label'] as String?,
-      instruction: json['instruction'] as String?,
-    );
-  }
-}
-
-@immutable
-class _LevelOption {
-  final String label;
-
-  /// Backend may send this as either `num` (ex.: 1, 2) or `String` (ex.: "boa").
-  /// Keep it as Object to preserve the original type in the completion payload.
-  final Object value;
-  const _LevelOption({required this.label, required this.value});
-
-  factory _LevelOption.fromJson(Map<String, dynamic> json) => _LevelOption(
-    label: (json['label'] as String?) ?? '',
-    value: _parseLevelValue(json['value']),
-  );
-
-  static Object _parseLevelValue(Object? v) {
-    if (v is num) return v;
-    if (v is String) return v;
-    if (v == null) return '';
-    return v.toString();
-  }
+  bool get hasAnyFiles =>
+      photo != null ||
+      audio != null ||
+      photos.isNotEmpty ||
+      audios.isNotEmpty ||
+      videos.isNotEmpty ||
+      files.isNotEmpty;
 }
 
 class _ExecutionForm extends StatelessWidget {
   final ExecutionDetail detail;
+  final List<ChecklistQuestion> questions;
+  final int optionShuffleSeed;
   final TextEditingController notesController;
+  final TextEditingController Function(String key, [String initial])
+      controllerFor;
 
   final bool? simpleBoolean;
   final ValueChanged<bool?> onSimpleBooleanChanged;
@@ -1388,17 +1575,26 @@ class _ExecutionForm extends StatelessWidget {
   final XFile? simpleVideo;
   final VoidCallback? onPickSimpleVideo;
 
-  final Map<String, _QuestionAnswerState> answers;
-  final void Function(String questionId, _QuestionAnswerState next)
-  onAnswerChanged;
-  final void Function(String questionId)? onPickQuestionPhoto;
-  final void Function(String questionId, XFile? file)? onQuestionAudioChanged;
-  final void Function(String questionId)? onPickQuestionVideo;
-  final void Function(_ApiQuestion q) onSpeakQuestion;
+  final Map<String, ChecklistAnswerState> answers;
+  final void Function(ChecklistQuestion q, ChecklistAnswerState next)
+      onAnswerChanged;
+  final void Function(ChecklistQuestion q)? onAddQuestionPhoto;
+  final void Function(ChecklistQuestion q, XFile? file)? onAddQuestionAudio;
+  final void Function(ChecklistQuestion q)? onAddQuestionVideo;
+  final void Function(ChecklistQuestion q)? onAddQuestionFile;
+  final void Function(ChecklistQuestion q, String kind, int index)?
+      onRemoveMedia;
+  final void Function(String assetId) onOpenReference;
+  final void Function(ChecklistQuestion q) onScanBarcode;
+  final void Function(ChecklistQuestion q) onOpenSignature;
+  final void Function(ChecklistQuestion q) onSpeakQuestion;
 
   const _ExecutionForm({
     required this.detail,
+    required this.questions,
+    required this.optionShuffleSeed,
     required this.notesController,
+    required this.controllerFor,
     required this.onSpeakQuestion,
     required this.simpleBoolean,
     required this.onSimpleBooleanChanged,
@@ -1410,9 +1606,14 @@ class _ExecutionForm extends StatelessWidget {
     required this.onPickSimpleVideo,
     required this.answers,
     required this.onAnswerChanged,
-    required this.onPickQuestionPhoto,
-    required this.onQuestionAudioChanged,
-    required this.onPickQuestionVideo,
+    required this.onAddQuestionPhoto,
+    required this.onAddQuestionAudio,
+    required this.onAddQuestionVideo,
+    required this.onAddQuestionFile,
+    required this.onRemoveMedia,
+    required this.onOpenReference,
+    required this.onScanBarcode,
+    required this.onOpenSignature,
   });
 
   @override
@@ -1511,35 +1712,22 @@ class _ExecutionForm extends StatelessWidget {
       );
     }
 
-    final questionsRaw = detail.raw['questions'];
-    final questions = <_ApiQuestion>[];
-    if (questionsRaw is List) {
-      for (final it in questionsRaw) {
-        // Avoid double-adding when `it` is already a `Map<String, dynamic>` (it also
-        // satisfies `it is Map`). This was causing duplicated questions in the UI.
-        if (it is Map<String, dynamic>) {
-          questions.add(_ApiQuestion.fromJson(it));
-        } else if (it is Map) {
-          questions.add(_ApiQuestion.fromJson(it.cast<String, dynamic>()));
-        }
+    final answersMap = <String, Object?>{};
+    for (final q in questions) {
+      if (q.answerType == 'calculated' && (q.formula ?? '').trim().isNotEmpty) {
+        final computed = ChecklistEngine.evaluateFormula(
+          q.formula!,
+          answersMap,
+        );
+        if (computed != null) answersMap[q.id] = computed;
+      } else {
+        answersMap[q.id] = answers[q.id]?.answer;
       }
     }
-
-    // Visibility evaluation lives in the parent state, but we can keep it simple
-    // here: show all; hidden ones will be skipped by backend validation anyway.
-    // For UX, we still hide them when conditions aren't met.
-    bool condOne(_DisplayCond c) =>
-        (answers[c.questionId]?.answer ?? '') == c.answer;
-    bool isVisible(_ApiQuestion q) {
-      final hasDisplayWhen = q.displayWhen != null;
-      final hasAny = q.displayWhenAny.isNotEmpty;
-      if (!hasDisplayWhen && !hasAny) return true;
-      final oneOk = !hasDisplayWhen || condOne(q.displayWhen!);
-      final anyOk = !hasAny || q.displayWhenAny.any(condOne);
-      return oneOk && anyOk;
-    }
-
-    final visible = questions.where(isVisible).toList();
+    final visible = ChecklistEngine.computeVisibleQuestions(
+      questions,
+      answersMap,
+    );
 
     return ListView(
       children: [
@@ -1553,18 +1741,29 @@ class _ExecutionForm extends StatelessWidget {
         for (final q in visible) ...[
           _QuestionCard(
             question: q,
-            state: answers[q.id] ?? _QuestionAnswerState(questionId: q.id),
-            onChanged: (next) => onAnswerChanged(q.id, next),
+            state: answers[q.id] ?? ChecklistAnswerState(questionId: q.id),
+            allAnswers: answersMap,
+            optionShuffleSeed: optionShuffleSeed + q.id.hashCode,
+            controllerFor: controllerFor,
+            onChanged: (next) => onAnswerChanged(q, next),
             onPlayNarration: () => onSpeakQuestion(q),
-            onPickPhoto: onPickQuestionPhoto == null
+            onAddPhoto:
+                onAddQuestionPhoto == null ? null : () => onAddQuestionPhoto!(q),
+            onAudioChanged: onAddQuestionAudio == null
                 ? null
-                : () => onPickQuestionPhoto!(q.id),
-            onAudioChanged: onQuestionAudioChanged == null
+                : (file) => onAddQuestionAudio!(q, file),
+            onAddVideo:
+                onAddQuestionVideo == null ? null : () => onAddQuestionVideo!(q),
+            onAddFile:
+                onAddQuestionFile == null ? null : () => onAddQuestionFile!(q),
+            onRemoveMedia: onRemoveMedia == null
                 ? null
-                : (file) => onQuestionAudioChanged!(q.id, file),
-            onPickVideo: onPickQuestionVideo == null
-                ? null
-                : () => onPickQuestionVideo!(q.id),
+                : (kind, idx) => onRemoveMedia!(q, kind, idx),
+            onOpenReference: q.referenceAssetId != null
+                ? () => onOpenReference(q.referenceAssetId!)
+                : null,
+            onScanBarcode: () => onScanBarcode(q),
+            onOpenSignature: () => onOpenSignature(q),
           ),
           const SizedBox(height: AppSpacing.md),
         ],
@@ -1650,66 +1849,97 @@ class _YesNoSelector extends StatelessWidget {
 }
 
 class _QuestionCard extends StatelessWidget {
-  final _ApiQuestion question;
-  final _QuestionAnswerState state;
-  final ValueChanged<_QuestionAnswerState> onChanged;
+  final ChecklistQuestion question;
+  final ChecklistAnswerState state;
+  final Map<String, Object?> allAnswers;
+  final int optionShuffleSeed;
+  final TextEditingController Function(String key, [String initial])
+      controllerFor;
+  final ValueChanged<ChecklistAnswerState> onChanged;
   final VoidCallback? onPlayNarration;
-  final VoidCallback? onPickPhoto;
+  final VoidCallback? onAddPhoto;
   final ValueChanged<XFile?>? onAudioChanged;
-  final VoidCallback? onPickVideo;
+  final VoidCallback? onAddVideo;
+  final VoidCallback? onAddFile;
+  final void Function(String kind, int index)? onRemoveMedia;
+  final VoidCallback? onOpenReference;
+  final VoidCallback onScanBarcode;
+  final VoidCallback onOpenSignature;
 
   const _QuestionCard({
     required this.question,
     required this.state,
+    required this.allAnswers,
+    required this.optionShuffleSeed,
+    required this.controllerFor,
     required this.onChanged,
     required this.onPlayNarration,
-    required this.onPickPhoto,
+    required this.onAddPhoto,
     required this.onAudioChanged,
-    required this.onPickVideo,
+    required this.onAddVideo,
+    required this.onAddFile,
+    required this.onRemoveMedia,
+    required this.onOpenReference,
+    required this.onScanBarcode,
+    required this.onOpenSignature,
   });
+
+  Color? _parseHexColor(String? hex) {
+    if (hex == null || hex.trim().isEmpty) return null;
+    var clean = hex.trim().replaceFirst('#', '');
+    if (clean.length == 6) clean = 'FF$clean';
+    final val = int.tryParse(clean, radix: 16);
+    return val == null ? null : Color(val);
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final showAlert =
-        question.alertWhenAnswer != null &&
-        (state.answer == question.alertWhenAnswer);
+    final q = question;
+    final ansStr = state.answer?.toString();
+    final showAlert = q.alertWhenAnswer != null && ansStr == q.alertWhenAnswer;
+    final isCritical = ansStr != null && q.criticalWhenAnswers.contains(ansStr);
     final wantsAdditional =
-        question.additionalRequiredWhenAnswer != null &&
-        state.answer == question.additionalRequiredWhenAnswer;
+        q.wantsAdditionalField(state.answer) || q.wantsComment(state.answer);
     final wantsPhoto =
-        (question.photoRequiredWhenAnswer != null &&
-            state.answer == question.photoRequiredWhenAnswer) ||
-        question.evidenceOffered('photo', state.answer);
-    final wantsAudio = question.evidenceOffered('audio', state.answer);
-    final wantsVideo = question.evidenceOffered('video', state.answer);
-    bool wantsLevelFor(String? answer) =>
-        question.levelOptions.isNotEmpty &&
-        (question.levelRequired ||
-            (question.levelRequiredWhenAnswer != null &&
-                answer == question.levelRequiredWhenAnswer));
-    final wantsLevel = wantsLevelFor(state.answer);
+        (q.photoRequiredWhenAnswer != null &&
+            ansStr == q.photoRequiredWhenAnswer) ||
+        q.evidenceOffered('photo', state.answer);
+    final wantsAudio = q.evidenceOffered('audio', state.answer);
+    final wantsVideo = q.evidenceOffered('video', state.answer);
+    final wantsFile = q.evidenceOffered('file', state.answer);
+    final wantsLevel = q.wantsLevel(state.answer);
 
-    String friendlyFileLabel(
-      XFile? f, {
-      required String empty,
-      required String prefix,
-    }) {
-      if (f == null) return empty;
-      final name = f.name.trim();
-      final shown = name.isEmpty
-          ? 'selecionado'
-          : (name.length > 26 ? '${name.substring(0, 23)}…' : name);
-      return '$prefix: $shown';
+    final options = q.effectiveOptions(shuffleSeed: optionShuffleSeed);
+    final helpText = q.localizedHelpText();
+
+    // Check numeric acceptable range warning
+    bool outOfAcceptableRange = false;
+    if (q.isNumericType &&
+        state.answer != null &&
+        (q.acceptableMin != null || q.acceptableMax != null)) {
+      final n = num.tryParse(state.answer.toString().replaceAll(',', '.'));
+      if (n != null) {
+        if (q.acceptableMin != null && n < q.acceptableMin!) {
+          outOfAcceptableRange = true;
+        }
+        if (q.acceptableMax != null && n > q.acceptableMax!) {
+          outOfAcceptableRange = true;
+        }
+      }
     }
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
-        color: theme.colorScheme.primary.withValues(alpha: 0.05),
+        color: isCritical
+            ? AppColors.errorLight.withValues(alpha: 0.35)
+            : theme.colorScheme.primary.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(AppRadius.xl),
         border: Border.all(
-          color: theme.colorScheme.primary.withValues(alpha: 0.18),
+          color: isCritical
+              ? AppColors.error
+              : theme.colorScheme.primary.withValues(alpha: 0.18),
           width: 1.5,
         ),
       ),
@@ -1720,89 +1950,68 @@ class _QuestionCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: Text(
-                  question.text,
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      q.localizedText(),
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    if ((helpText ?? '').trim().isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        helpText!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
-              if (onPlayNarration != null) ...[
-                const SizedBox(width: AppSpacing.sm),
+              if (onOpenReference != null)
+                IconButton(
+                  onPressed: onOpenReference,
+                  tooltip: 'Ver imagem de referência',
+                  icon: Icon(Icons.image_outlined, color: theme.colorScheme.primary),
+                ),
+              if (onPlayNarration != null)
                 IconButton(
                   onPressed: onPlayNarration,
                   tooltip: 'Ouvir áudio',
                   icon: Icon(Icons.volume_up, color: theme.colorScheme.primary),
                 ),
-              ],
             ],
           ),
-          // ---------- answer input based on answerType ----------
-          if (question.answerType == 'number')
-            TextField(
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              decoration: const InputDecoration(
-                labelText: 'Número',
-                hintText: '0',
-              ),
-              controller: TextEditingController(text: state.answer ?? '')
-                ..selection = TextSelection.fromPosition(
-                  TextPosition(offset: (state.answer ?? '').length),
-                ),
-              onChanged: (v) => onChanged(state.copyWith(answer: v)),
-            )
-          else if (question.answerType == 'text' && question.options.isEmpty)
-            TextField(
-              minLines: 1,
-              maxLines: 3,
-              decoration: const InputDecoration(
-                labelText: 'Resposta',
-              ),
-              controller: TextEditingController(text: state.answer ?? '')
-                ..selection = TextSelection.fromPosition(
-                  TextPosition(offset: (state.answer ?? '').length),
-                ),
-              onChanged: (v) => onChanged(state.copyWith(answer: v)),
-            )
-          else
-            Wrap(
-              spacing: 10,
-              runSpacing: 10,
-              children: [
-                for (final opt in question.options)
-                  ChoiceChip(
-                    label: Text(opt),
-                    selected: state.answer == opt,
-                    onSelected: (_) {
-                      // Clear stale level when the new answer doesn't request it.
-                      // This avoids sending `level` for answers that don't support it.
-                      final needsLevel = wantsLevelFor(opt);
-                      onChanged(
-                        state.copyWith(
-                          answer: opt,
-                          levelValue: needsLevel ? state.levelValue : null,
-                        ),
-                      );
-                    },
-                  ),
-              ],
+          const SizedBox(height: AppSpacing.sm),
+
+          // ---------- Answer input by answerType ----------
+          _buildAnswerInput(context, options),
+
+          if (outOfAcceptableRange) ...[
+            const SizedBox(height: AppSpacing.sm),
+            ErrorBanner(
+              message:
+                  'Valor fora da faixa aceitável (${q.acceptableMin ?? '-∞'} a ${q.acceptableMax ?? '+∞'}).',
             ),
-          if (showAlert && (question.alertMessage ?? '').trim().isNotEmpty) ...[
-            const SizedBox(height: AppSpacing.md),
-            ErrorBanner(message: question.alertMessage!),
           ],
-          if (wantsLevel) ...[
+          if (isCritical) ...[
+            const SizedBox(height: AppSpacing.sm),
+            const ErrorBanner(message: 'Resposta crítica selecionada.'),
+          ],
+          if (showAlert && (q.alertMessage ?? '').trim().isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.md),
+            ErrorBanner(message: q.alertMessage!),
+          ],
+          if (wantsLevel && q.level != null) ...[
             const SizedBox(height: AppSpacing.md),
             DropdownButtonFormField<Object>(
               initialValue: state.levelValue,
-              decoration: InputDecoration(
-                labelText: question.levelLabel ?? 'Nível',
-              ),
+              decoration: InputDecoration(labelText: q.level!.label),
               items: [
-                for (final opt in question.levelOptions)
+                for (final opt in q.level!.options)
                   DropdownMenuItem(value: opt.value, child: Text(opt.label)),
               ],
               onChanged: (v) => onChanged(state.copyWith(levelValue: v)),
@@ -1811,76 +2020,780 @@ class _QuestionCard extends StatelessWidget {
           if (wantsAdditional) ...[
             const SizedBox(height: AppSpacing.md),
             TextField(
+              controller: controllerFor(
+                '${q.id}::additional',
+                state.additionalText ?? '',
+              ),
               minLines: 2,
               maxLines: 4,
               decoration: InputDecoration(
-                labelText: question.additionalLabel ?? 'Observação',
+                labelText: q.additionalField?.label ?? 'Observação',
+                hintText: q.additionalField?.placeholder,
               ),
               onChanged: (v) => onChanged(state.copyWith(additionalText: v)),
             ),
             const SizedBox(height: AppSpacing.sm),
             InlineAudioRecorder(
-              value: state.additionalAudio,
+              value: state.audios.isEmpty ? null : state.audios.last,
               onChanged: onAudioChanged ?? (_) {},
               idleLabel: 'Adicionar áudio (opcional)',
             ),
           ],
           if (wantsPhoto) ...[
             const SizedBox(height: AppSpacing.md),
-            OutlinedButton.icon(
-              onPressed: onPickPhoto,
-              icon: Icon(Icons.photo, color: theme.colorScheme.primary),
-              label: Text(
-                friendlyFileLabel(
-                  state.photo,
-                  empty:
-                      (question.evidenceRequestFor('photo')?.label ??
-                      question.photoLabel ??
-                      'Adicionar foto'),
-                  prefix: 'Foto',
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
+            _MediaPickerSection(
+              kind: 'photo',
+              files: state.photos,
+              buttonLabel: q.evidenceRequestFor('photo')?.label ??
+                  q.photoLabel ??
+                  'Adicionar foto',
+              icon: Icons.photo,
+              onAdd: onAddPhoto,
+              onRemove: onRemoveMedia == null
+                  ? null
+                  : (idx) => onRemoveMedia!('photo', idx),
             ),
           ],
           if (wantsAudio && !wantsAdditional) ...[
             const SizedBox(height: AppSpacing.md),
             InlineAudioRecorder(
-              value: state.additionalAudio,
+              value: state.audios.isEmpty ? null : state.audios.last,
               onChanged: onAudioChanged ?? (_) {},
-              idleLabel:
-                  question.evidenceRequestFor('audio')?.label ??
-                  'Adicionar áudio',
+              idleLabel: q.evidenceRequestFor('audio')?.label ?? 'Adicionar áudio',
             ),
           ],
           if (wantsVideo) ...[
             const SizedBox(height: AppSpacing.md),
-            OutlinedButton.icon(
-              onPressed: onPickVideo,
-              icon: Icon(Icons.videocam, color: theme.colorScheme.primary),
-              label: Text(
-                friendlyFileLabel(
-                  state.video,
-                  empty:
-                      (question.evidenceRequestFor('video')?.label ??
-                      'Adicionar vídeo'),
-                  prefix: 'Vídeo',
-                ),
-                overflow: TextOverflow.ellipsis,
-              ),
+            _MediaPickerSection(
+              kind: 'video',
+              files: state.videos,
+              buttonLabel:
+                  q.evidenceRequestFor('video')?.label ?? 'Adicionar vídeo',
+              icon: Icons.videocam,
+              onAdd: onAddVideo,
+              onRemove: onRemoveMedia == null
+                  ? null
+                  : (idx) => onRemoveMedia!('video', idx),
+            ),
+          ],
+          if (wantsFile) ...[
+            const SizedBox(height: AppSpacing.md),
+            _MediaPickerSection(
+              kind: 'file',
+              files: state.files,
+              buttonLabel:
+                  q.evidenceRequestFor('file')?.label ?? 'Adicionar arquivo',
+              icon: Icons.attach_file,
+              onAdd: onAddFile,
+              onRemove: onRemoveMedia == null
+                  ? null
+                  : (idx) => onRemoveMedia!('file', idx),
             ),
           ],
         ],
       ),
     );
   }
+
+  Widget _buildAnswerInput(
+    BuildContext context,
+    List<ChecklistOptionItem> options,
+  ) {
+    final theme = Theme.of(context);
+    final q = question;
+
+    switch (q.answerType) {
+      case 'info':
+        return Container(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration: BoxDecoration(
+            color: AppColors.infoLight,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.info_outline, color: AppColors.info),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  q.localizedHelpText() ?? q.localizedText(),
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: AppColors.info,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
+      case 'calculated':
+        final val = ChecklistEngine.evaluateFormula(
+          q.formula ?? '',
+          allAnswers,
+        );
+        final formatted = val == null
+            ? '—'
+            : ChecklistEngine.formatAnswerForDisplay(val, question: q);
+        return Container(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          decoration: BoxDecoration(
+            color: theme.colorScheme.surfaceContainerHighest,
+            borderRadius: BorderRadius.circular(AppRadius.md),
+          ),
+          child: Text(
+            'Resultado calculado: $formatted',
+            style: theme.textTheme.titleSmall?.copyWith(
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        );
+
+      case 'number':
+      case 'integer':
+      case 'decimal':
+      case 'currency':
+      case 'percentage':
+        final isInt = q.answerType == 'integer';
+        final suffix = q.unit ?? (q.answerType == 'percentage' ? '%' : null);
+        final prefix = q.answerType == 'currency' ? 'R\$ ' : null;
+        return TextField(
+          controller: controllerFor(
+            q.id,
+            state.answer?.toString() ?? '',
+          ),
+          keyboardType: TextInputType.numberWithOptions(
+            decimal: !isInt,
+            signed: true,
+          ),
+          decoration: InputDecoration(
+            labelText: 'Valor',
+            hintText: '0',
+            prefixText: prefix,
+            suffixText: suffix,
+          ),
+          onChanged: (v) => onChanged(state.copyWith(answer: v)),
+        );
+
+      case 'counter':
+        final current =
+            num.tryParse(state.answer?.toString() ?? '')?.toInt() ??
+            (q.minValue?.toInt() ?? 0);
+        final minV = q.minValue?.toInt() ?? 0;
+        final maxV = q.maxValue?.toInt();
+        return Row(
+          children: [
+            IconButton.filledTonal(
+              onPressed: current <= minV
+                  ? null
+                  : () => onChanged(state.copyWith(answer: current - 1)),
+              icon: const Icon(Icons.remove),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+              child: Text(
+                '$current${(q.unit ?? '').isNotEmpty ? ' ${q.unit}' : ''}',
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            IconButton.filledTonal(
+              onPressed: (maxV != null && current >= maxV)
+                  ? null
+                  : () => onChanged(state.copyWith(answer: current + 1)),
+              icon: const Icon(Icons.add),
+            ),
+          ],
+        );
+
+      case 'slider':
+        final minV = (q.minValue ?? 0).toDouble();
+        final maxV = (q.maxValue ?? 100).toDouble();
+        final safeMax = maxV > minV ? maxV : minV + 100;
+        final current =
+            (num.tryParse(state.answer?.toString() ?? '')?.toDouble() ?? minV)
+                .clamp(minV, safeMax);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${current.toStringAsFixed(q.decimalPlaces ?? 0)}${(q.unit ?? '').isNotEmpty ? ' ${q.unit}' : ''}',
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Slider(
+              value: current,
+              min: minV,
+              max: safeMax,
+              onChanged: (v) => onChanged(state.copyWith(answer: v)),
+            ),
+          ],
+        );
+
+      case 'rating':
+        final minR = (q.minValue ?? 1).toInt();
+        final maxR = (q.maxValue ?? 5).toInt();
+        final current = num.tryParse(state.answer?.toString() ?? '')?.toInt();
+        return Wrap(
+          spacing: 6,
+          children: [
+            for (var r = minR; r <= maxR; r++)
+              ChoiceChip(
+                avatar: Icon(
+                  Icons.star,
+                  size: 16,
+                  color: (current != null && r <= current)
+                      ? Colors.amber
+                      : theme.colorScheme.onSurfaceVariant,
+                ),
+                label: Text('$r'),
+                selected: current == r,
+                onSelected: (_) => onChanged(state.copyWith(answer: r)),
+              ),
+          ],
+        );
+
+      case 'text':
+      case 'shortText':
+      case 'longText':
+        if (q.answerType == 'text' && options.isNotEmpty) {
+          return _buildSingleChoiceChips(context, options);
+        }
+        final keyboard = switch (q.textFormat) {
+          'email' => TextInputType.emailAddress,
+          'phone' => TextInputType.phone,
+          'url' => TextInputType.url,
+          _ => TextInputType.text,
+        };
+        return TextField(
+          controller: controllerFor(q.id, state.answer?.toString() ?? ''),
+          keyboardType: keyboard,
+          minLines: q.answerType == 'longText' ? 3 : 1,
+          maxLines: q.answerType == 'longText' ? 6 : 3,
+          maxLength: q.maxLength,
+          decoration: const InputDecoration(labelText: 'Resposta'),
+          onChanged: (v) => onChanged(state.copyWith(answer: v)),
+        );
+
+      case 'barcode':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              controller: controllerFor(q.id, state.answer?.toString() ?? ''),
+              decoration: InputDecoration(
+                labelText: 'Código de barras / QR',
+                suffixIcon: IconButton(
+                  icon: const Icon(Icons.qr_code_scanner),
+                  onPressed: onScanBarcode,
+                ),
+              ),
+              onChanged: (v) => onChanged(state.copyWith(answer: v)),
+            ),
+          ],
+        );
+
+      case 'date':
+      case 'time':
+      case 'dateTime':
+        return OutlinedButton.icon(
+          onPressed: () async {
+            final now = DateTime.now();
+            if (q.answerType == 'time') {
+              final picked = await showTimePicker(
+                context: context,
+                initialTime: TimeOfDay.fromDateTime(now),
+              );
+              if (picked == null) return;
+              final formatted =
+                  '${picked.hour.toString().padLeft(2, '0')}:${picked.minute.toString().padLeft(2, '0')}';
+              onChanged(state.copyWith(answer: formatted));
+              return;
+            }
+            final date = await showDatePicker(
+              context: context,
+              firstDate: DateTime(2000),
+              lastDate: DateTime(2100),
+              initialDate: now,
+            );
+            if (date == null || !context.mounted) return;
+            if (q.answerType == 'date') {
+              final formatted = DateFormat('yyyy-MM-dd').format(date);
+              onChanged(state.copyWith(answer: formatted));
+            } else {
+              final time = await showTimePicker(
+                context: context,
+                initialTime: TimeOfDay.fromDateTime(now),
+              );
+              if (time == null) return;
+              final dt = DateTime(
+                date.year,
+                date.month,
+                date.day,
+                time.hour,
+                time.minute,
+              );
+              onChanged(state.copyWith(answer: dt.toIso8601String()));
+            }
+          },
+          icon: const Icon(Icons.event),
+          label: Text(
+            state.answer == null || state.answer.toString().isEmpty
+                ? 'Selecionar'
+                : state.answer.toString(),
+          ),
+        );
+
+      case 'duration':
+        return TextField(
+          controller: controllerFor(q.id, state.answer?.toString() ?? ''),
+          decoration: const InputDecoration(
+            labelText: 'Duração (ex: 01:30 ou minutos)',
+          ),
+          onChanged: (v) => onChanged(state.copyWith(answer: v)),
+        );
+
+      case 'gps':
+        return Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: controllerFor(
+                  '${q.id}::lat',
+                  (state.answer is Map)
+                      ? ((state.answer as Map)['latitude']?.toString() ?? '')
+                      : '',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Latitude'),
+                onChanged: (lat) {
+                  final prevMap = (state.answer is Map)
+                      ? Map<String, dynamic>.from(state.answer as Map)
+                      : <String, dynamic>{};
+                  prevMap['latitude'] = double.tryParse(
+                    lat.replaceAll(',', '.'),
+                  );
+                  onChanged(state.copyWith(answer: prevMap));
+                },
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: TextField(
+                controller: controllerFor(
+                  '${q.id}::lng',
+                  (state.answer is Map)
+                      ? ((state.answer as Map)['longitude']?.toString() ?? '')
+                      : '',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Longitude'),
+                onChanged: (lng) {
+                  final prevMap = (state.answer is Map)
+                      ? Map<String, dynamic>.from(state.answer as Map)
+                      : <String, dynamic>{};
+                  prevMap['longitude'] = double.tryParse(
+                    lng.replaceAll(',', '.'),
+                  );
+                  onChanged(state.copyWith(answer: prevMap));
+                },
+              ),
+            ),
+          ],
+        );
+
+      case 'signature':
+        return OutlinedButton.icon(
+          onPressed: onOpenSignature,
+          icon: const Icon(Icons.draw),
+          label: Text(
+            state.photos.isNotEmpty
+                ? 'Assinatura capturada (${state.photos.first.name})'
+                : 'Assinar na tela',
+          ),
+        );
+
+      case 'photo':
+        return _MediaPickerSection(
+          kind: 'photo',
+          files: state.photos,
+          buttonLabel: 'Selecionar foto(s)',
+          icon: Icons.photo,
+          onAdd: onAddPhoto,
+          onRemove: onRemoveMedia == null
+              ? null
+              : (idx) => onRemoveMedia!('photo', idx),
+        );
+
+      case 'audio':
+        return InlineAudioRecorder(
+          value: state.audios.isEmpty ? null : state.audios.last,
+          onChanged: onAudioChanged ?? (_) {},
+          idleLabel: 'Gravar áudio',
+        );
+
+      case 'video':
+        return _MediaPickerSection(
+          kind: 'video',
+          files: state.videos,
+          buttonLabel: 'Selecionar vídeo(s)',
+          icon: Icons.videocam,
+          onAdd: onAddVideo,
+          onRemove: onRemoveMedia == null
+              ? null
+              : (idx) => onRemoveMedia!('video', idx),
+        );
+
+      case 'file':
+        return _MediaPickerSection(
+          kind: 'file',
+          files: state.files,
+          buttonLabel: 'Selecionar arquivo(s)',
+          icon: Icons.attach_file,
+          onAdd: onAddFile,
+          onRemove: onRemoveMedia == null
+              ? null
+              : (idx) => onRemoveMedia!('file', idx),
+        );
+
+      case 'dropdown':
+        final currentVal = state.answer?.toString();
+        final validValue = options.any((o) => o.value == currentVal)
+            ? currentVal
+            : null;
+        return DropdownButtonFormField<String>(
+          isExpanded: true,
+          initialValue: validValue,
+          decoration: const InputDecoration(labelText: 'Selecione'),
+          items: [
+            for (final opt in options)
+              DropdownMenuItem(
+                value: opt.value,
+                child: Text(opt.label, overflow: TextOverflow.ellipsis),
+              ),
+          ],
+          onChanged: (val) => onChanged(
+            state.copyWith(
+              answer: val,
+              levelValue: q.wantsLevel(val) ? state.levelValue : null,
+            ),
+          ),
+        );
+
+      case 'multipleChoice':
+        final selected = (state.answer is List)
+            ? (state.answer as List).map((e) => e.toString()).toSet()
+            : <String>{};
+        return Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final opt in options)
+              FilterChip(
+                label: Text(opt.label),
+                selected: selected.contains(opt.value),
+                onSelected: (checked) {
+                  final next = Set<String>.from(selected);
+                  if (checked) {
+                    next.add(opt.value);
+                  } else {
+                    next.remove(opt.value);
+                  }
+                  onChanged(state.copyWith(answer: next.toList()));
+                },
+              ),
+          ],
+        );
+
+      case 'grid':
+        return _buildGridInput(context);
+
+      case 'repeat':
+        return _buildRepeatInput(context);
+
+      default:
+        return _buildSingleChoiceChips(context, options);
+    }
+  }
+
+  Widget _buildSingleChoiceChips(
+    BuildContext context,
+    List<ChecklistOptionItem> options,
+  ) {
+    final current = state.answer?.toString();
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        for (final opt in options)
+          ChoiceChip(
+            label: Text(opt.label),
+            selected: current == opt.value,
+            selectedColor: _parseHexColor(opt.colorHex),
+            onSelected: (_) {
+              final nextState = state.copyWith(
+                answer: opt.value,
+                levelValue:
+                    question.wantsLevel(opt.value) ? state.levelValue : null,
+              );
+              onChanged(nextState);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildGridInput(BuildContext context) {
+    final grid = question.grid;
+    if (grid == null) return const SizedBox.shrink();
+    final gridVal = (state.answer is Map)
+        ? Map<String, dynamic>.from(state.answer as Map)
+        : <String, dynamic>{};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final row in grid.rows) ...[
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: 4),
+            child: Text(
+              row.label,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+          for (final col in grid.columns) ...[
+            Builder(
+              builder: (context) {
+                final rowMap = (gridVal[row.id] is Map)
+                    ? Map<String, dynamic>.from(gridVal[row.id] as Map)
+                    : <String, dynamic>{};
+                final cellVal = rowMap[col.id];
+                void updateCell(Object? val) {
+                  final nextGrid = Map<String, dynamic>.from(gridVal);
+                  final nextRow = Map<String, dynamic>.from(rowMap);
+                  nextRow[col.id] = val;
+                  nextGrid[row.id] = nextRow;
+                  onChanged(state.copyWith(answer: nextGrid));
+                }
+
+                if (col.type == 'singleChoice' && col.options.isNotEmpty) {
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: DropdownButtonFormField<String>(
+                      initialValue: cellVal?.toString(),
+                      decoration: InputDecoration(labelText: col.label),
+                      items: col.options
+                          .map((o) => DropdownMenuItem(value: o, child: Text(o)))
+                          .toList(),
+                      onChanged: updateCell,
+                    ),
+                  );
+                }
+
+                final isNum = col.type == 'number' || col.type == 'integer';
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TextField(
+                    controller: controllerFor(
+                      '${question.id}::grid::${row.id}::${col.id}',
+                      cellVal?.toString() ?? '',
+                    ),
+                    keyboardType: isNum
+                        ? TextInputType.numberWithOptions(
+                            decimal: col.type == 'number',
+                            signed: true,
+                          )
+                        : TextInputType.text,
+                    decoration: InputDecoration(labelText: col.label),
+                    onChanged: (v) {
+                      if (isNum) {
+                        final parsed = num.tryParse(v.replaceAll(',', '.'));
+                        updateCell(parsed ?? v);
+                      } else {
+                        updateCell(v);
+                      }
+                    },
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRepeatInput(BuildContext context) {
+    final rep = question.repeat;
+    if (rep == null) return const SizedBox.shrink();
+
+    final list = (state.answer is List)
+        ? (state.answer as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+        : <Map<String, dynamic>>[];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var idx = 0; idx < list.length; idx++)
+          Card(
+            margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${rep.itemLabel} ${idx + 1}',
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      if (list.length > rep.minItems)
+                        IconButton(
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: () {
+                            final next = List<Map<String, dynamic>>.from(list)
+                              ..removeAt(idx);
+                            onChanged(state.copyWith(answer: next));
+                          },
+                        ),
+                    ],
+                  ),
+                  for (final subQ in rep.questions) ...[
+                    const SizedBox(height: 8),
+                    if (subQ.options.isNotEmpty)
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final opt in subQ.options)
+                            ChoiceChip(
+                              label: Text(opt),
+                              selected: list[idx][subQ.id]?.toString() == opt,
+                              onSelected: (_) {
+                                final next =
+                                    List<Map<String, dynamic>>.from(list);
+                                next[idx] = Map<String, dynamic>.from(next[idx])
+                                  ..[subQ.id] = opt;
+                                onChanged(state.copyWith(answer: next));
+                              },
+                            ),
+                        ],
+                      )
+                    else
+                      TextField(
+                        controller: controllerFor(
+                          '${question.id}::rep::$idx::${subQ.id}',
+                          list[idx][subQ.id]?.toString() ?? '',
+                        ),
+                        keyboardType: subQ.isNumericType
+                            ? const TextInputType.numberWithOptions(
+                                decimal: true,
+                              )
+                            : TextInputType.text,
+                        decoration: InputDecoration(
+                          labelText: subQ.localizedText(),
+                        ),
+                        onChanged: (v) {
+                          final next = List<Map<String, dynamic>>.from(list);
+                          next[idx] = Map<String, dynamic>.from(next[idx])
+                            ..[subQ.id] = v;
+                          onChanged(state.copyWith(answer: next));
+                        },
+                      ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (list.length < rep.maxItems)
+          OutlinedButton.icon(
+            onPressed: () {
+              final next = List<Map<String, dynamic>>.from(list)
+                ..add(<String, dynamic>{});
+              onChanged(state.copyWith(answer: next));
+            },
+            icon: const Icon(Icons.add),
+            label: Text('Adicionar ${rep.itemLabel}'),
+          ),
+      ],
+    );
+  }
 }
 
-/// Read-only summary shown once an execution's status is `completed` — no
-/// inputs, no evidence pickers, just what was actually submitted.
+class _MediaPickerSection extends StatelessWidget {
+  final String kind;
+  final List<XFile> files;
+  final String buttonLabel;
+  final IconData icon;
+  final VoidCallback? onAdd;
+  final void Function(int index)? onRemove;
+
+  const _MediaPickerSection({
+    required this.kind,
+    required this.files,
+    required this.buttonLabel,
+    required this.icon,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OutlinedButton.icon(
+          onPressed: onAdd,
+          icon: Icon(icon, color: theme.colorScheme.primary),
+          label: Text(
+            files.isEmpty
+                ? buttonLabel
+                : '$buttonLabel (${files.length} selecionado(s))',
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        if (files.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < files.length; i++)
+                Chip(
+                  label: Text(
+                    files[i].name,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onDeleted: onRemove == null ? null : () => onRemove!(i),
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// Read-only summary shown once an execution's status is `completed`.
 class _CompletedExecutionView extends StatelessWidget {
   final ExecutionDetail detail;
-  final List<_ApiQuestion> questions;
+  final List<ChecklistQuestion> questions;
   final String origin;
   final Map<String, String> authHeaders;
   final void Function(PrivateAudioRef ref) onPlayAudio;
@@ -1967,6 +2880,8 @@ class _CompletedHeaderCard extends StatelessWidget {
         ? Icons.timer_off_rounded
         : Icons.check_circle_rounded;
 
+    final score = detail.result?['score'] ?? detail.result?['percentage'];
+
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
@@ -2001,6 +2916,16 @@ class _CompletedHeaderCard extends StatelessWidget {
                   Text(
                     dateText,
                     style: theme.textTheme.bodyMedium?.copyWith(
+                      color: statusColor,
+                    ),
+                  ),
+                ],
+                if (score != null) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Pontuação: $score',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w800,
                       color: statusColor,
                     ),
                   ),
@@ -2128,7 +3053,7 @@ class _SimpleAnswerCard extends StatelessWidget {
 }
 
 class _CompletedQuestionCard extends StatelessWidget {
-  final _ApiQuestion question;
+  final ChecklistQuestion question;
   final Map<String, dynamic> answer;
   final List<MobileEvidenceRef> evidence;
   final String origin;
@@ -2147,7 +3072,10 @@ class _CompletedQuestionCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final answerText = (answer['answer'] as String?) ?? '';
+    final answerText = ChecklistEngine.formatAnswerForDisplay(
+      answer['answer'],
+      question: question,
+    );
     final additionalText = (answer['additional_text'] as String?) ?? '';
     final level = answer['level'];
 
@@ -2165,7 +3093,7 @@ class _CompletedQuestionCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            question.text,
+            question.localizedText(),
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w900,
             ),

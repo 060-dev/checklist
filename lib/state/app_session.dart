@@ -61,6 +61,14 @@ class AppSession extends ChangeNotifier {
       _purchaseContext?.accessProfile;
   PurchaseUser? get purchaseCurrentUser => _purchaseContext?.currentUser;
 
+  /// Headers required for authenticated media/binary URLs (`Image.network`,
+  /// `VideoPlayerController`, etc.).
+  Map<String, String> get mediaAuthHeaders => <String, String>{
+    'Authorization': 'Bearer $apiKey',
+    if (_employeeCode != null && _employeeCode!.isNotEmpty)
+      'X-Employee-Code': _employeeCode!,
+  };
+
   /// For audio URLs (which are relative to origin, not the API base URL).
   String get origin => _origin;
   String get apiBaseUrl => _apiBaseUrl;

@@ -614,7 +614,7 @@ class _OccurrenceDetailPageState extends State<OccurrenceDetailPage> {
     final theme = Theme.of(context);
     final d = _detail;
     final session = context.watch<AppSession>();
-    final authHeaders = {'Authorization': 'Bearer ${session.apiKey}'};
+    final authHeaders = session.mediaAuthHeaders;
 
     return Scaffold(
       appBar: AppBar(

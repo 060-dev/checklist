@@ -81,10 +81,10 @@ class MobileApiClient {
     return Uri.parse('$base$cleanPath').replace(queryParameters: query);
   }
 
-  Map<String, String> _headersJson() {
+  /// Authorization and employee identification headers for authenticated requests
+  /// (including binary/media downloads).
+  Map<String, String> authHeaders() {
     final h = <String, String>{
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
       'Authorization': 'Bearer $apiKey',
     };
     if (employeeCode != null && employeeCode!.isNotEmpty) {
@@ -93,16 +93,16 @@ class MobileApiClient {
     return h;
   }
 
-  Map<String, String> _headersAcceptJson() {
-    final h = <String, String>{
-      'Accept': 'application/json',
-      'Authorization': 'Bearer $apiKey',
-    };
-    if (employeeCode != null && employeeCode!.isNotEmpty) {
-      h['X-Employee-Code'] = employeeCode!;
-    }
-    return h;
-  }
+  Map<String, String> _headersJson() => <String, String>{
+    'Accept': 'application/json',
+    'Content-Type': 'application/json',
+    ...authHeaders(),
+  };
+
+  Map<String, String> _headersAcceptJson() => <String, String>{
+    'Accept': 'application/json',
+    ...authHeaders(),
+  };
 
   Future<MobileApiEnvelope<T>> getJson<T>({
     required String path,
@@ -194,7 +194,7 @@ class MobileApiClient {
     }
 
     req.files.addAll(files);
-    final streamed = await req.send().timeout(uploadTimeout);
+    final streamed = await _http.send(req).timeout(uploadTimeout);
     final res = await http.Response.fromStream(streamed).timeout(requestTimeout);
     return _decodeEnvelope<T>(res, decodeData: decodeData);
   }
@@ -202,7 +202,7 @@ class MobileApiClient {
   Future<Uint8List> getBinaryAbsoluteUrl(String url) async {
     final uri = Uri.parse(url);
     final res = await _http
-        .get(uri, headers: {'Authorization': 'Bearer $apiKey'})
+        .get(uri, headers: authHeaders())
         .timeout(requestTimeout);
     if (res.statusCode >= 200 && res.statusCode < 300) {
       return res.bodyBytes;

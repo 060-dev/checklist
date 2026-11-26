@@ -126,6 +126,7 @@ class _TodayPageState extends State<TodayPage> {
     switch (status) {
       case 'overdue':
         return 0;
+      case 'unassigned':
       case 'pending':
         return 1;
       case 'in_progress':
@@ -263,6 +264,11 @@ class _ExecutionCard extends StatelessWidget {
         AppColors.info,
         Icons.play_circle_filled_rounded,
       ),
+      'unassigned' => (
+        AppColors.surfaceVariant,
+        AppColors.textSecondary,
+        Icons.person_outline_rounded,
+      ),
       _ => (
         theme.colorScheme.primary.withValues(alpha: 0.12),
         theme.colorScheme.primary,
@@ -317,12 +323,50 @@ class _ExecutionCard extends StatelessWidget {
                       ),
                     ),
                   ],
-                  if (timeText != null || scheduledDateText != null) ...[
+                  if (timeText != null ||
+                      scheduledDateText != null ||
+                      (item.shiftLabel ?? '').trim().isNotEmpty ||
+                      item.isFloating) ...[
                     const SizedBox(height: AppSpacing.sm),
                     Wrap(
                       spacing: AppSpacing.xs,
                       runSpacing: AppSpacing.xs,
                       children: [
+                        if (item.isFloating)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.infoLight,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              'Avulso',
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.info,
+                              ),
+                            ),
+                          ),
+                        if ((item.shiftLabel ?? '').trim().isNotEmpty)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              item.shiftLabel!.trim(),
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
                         if (scheduledDateText != null)
                           Container(
                             padding: const EdgeInsets.symmetric(

@@ -128,6 +128,7 @@ class PurchaseCapabilities {
   final bool viewSuppliers;
   final bool manageCatalogs;
   final bool decideAssignedApprovals;
+  final bool decideAllApprovals;
 
   const PurchaseCapabilities({
     required this.createRequests,
@@ -140,11 +141,14 @@ class PurchaseCapabilities {
     this.viewSuppliers = false,
     this.manageCatalogs = false,
     this.decideAssignedApprovals = false,
+    this.decideAllApprovals = false,
   });
 
   bool get isOwnScope => requestScope == 'own';
   bool get isLinkedTerritoriesScope => requestScope == 'linked_territories';
   bool get isAllScope => requestScope == 'all';
+  bool get canDecideAnyApproval =>
+      decideAllApprovals || decideAssignedApprovals;
 
   factory PurchaseCapabilities.fromJson(Map<String, dynamic> json) =>
       PurchaseCapabilities(
@@ -159,6 +163,7 @@ class PurchaseCapabilities {
         manageCatalogs: (json['manage_catalogs'] as bool?) ?? false,
         decideAssignedApprovals:
             (json['decide_assigned_approvals'] as bool?) ?? false,
+        decideAllApprovals: (json['decide_all_approvals'] as bool?) ?? false,
       );
 
   Map<String, dynamic> toJson() => {
@@ -172,6 +177,7 @@ class PurchaseCapabilities {
     'view_suppliers': viewSuppliers,
     'manage_catalogs': manageCatalogs,
     'decide_assigned_approvals': decideAssignedApprovals,
+    'decide_all_approvals': decideAllApprovals,
   };
 }
 
@@ -269,20 +275,36 @@ class PurchaseProduct {
   final int id;
   final String name;
   final String? sku;
+  final String defaultUnit;
+  final String? description;
+  final bool isActive;
 
-  const PurchaseProduct({required this.id, required this.name, this.sku});
+  const PurchaseProduct({
+    required this.id,
+    required this.name,
+    this.sku,
+    this.defaultUnit = 'un',
+    this.description,
+    this.isActive = true,
+  });
 
   factory PurchaseProduct.fromJson(Map<String, dynamic> json) =>
       PurchaseProduct(
         id: (json['id'] as num?)?.toInt() ?? 0,
         name: (json['name'] as String?) ?? '',
         sku: json['sku'] as String?,
+        defaultUnit: (json['default_unit'] as String?) ?? 'un',
+        description: json['description'] as String?,
+        isActive: (json['is_active'] as bool?) ?? true,
       );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,
     if (sku != null) 'sku': sku,
+    'default_unit': defaultUnit,
+    if (description != null) 'description': description,
+    'is_active': isActive,
   };
 }
 
@@ -325,6 +347,9 @@ class PurchaseRequestDetail {
   String get sectorName => (raw['sector_name'] as String?) ?? '';
   String? get notes => raw['notes'] as String?;
   int get requesterId => (raw['requester_id'] as num?)?.toInt() ?? 0;
+  String get requesterName => (raw['requester_name'] as String?) ?? '';
+  String? get paymentMethod => raw['payment_method'] as String?;
+  String? get paymentMethodOther => raw['payment_method_other'] as String?;
 
   List<PurchaseItem> get items {
     final itRaw = raw['items'];
@@ -372,21 +397,37 @@ class PurchaseItem {
     return str;
   }
 
+  double get quantityNum =>
+      double.tryParse(raw['quantity']?.toString() ?? '') ?? 0;
+  String? get requestedQuantity => raw['requested_quantity']?.toString();
   String get unit => (raw['unit'] as String?) ?? '';
+  String get priority => (raw['priority'] as String?) ?? 'normal';
+  String? get justification => raw['justification'] as String?;
   String get status => (raw['status'] as String?) ?? '';
+  String? get triageReason => raw['triage_reason'] as String?;
 
   int? get selectedQuoteId => (raw['selected_quote_id'] as num?)?.toInt();
+
+  Map<String, dynamic>? get purchase => (raw['purchase'] is Map)
+      ? (raw['purchase'] as Map).cast<String, dynamic>()
+      : null;
 
   List<PurchaseItemQuote> get quotes {
     final list = raw['quotes'] as List?;
     if (list == null) return const [];
-    return list.map((e) => PurchaseItemQuote(e as Map<String, dynamic>)).toList();
+    return list
+        .whereType<Map>()
+        .map((e) => PurchaseItemQuote(e.cast<String, dynamic>()))
+        .toList();
   }
 
   List<PurchaseItemApproval> get approvals {
     final list = raw['approvals'] as List?;
     if (list == null) return const [];
-    return list.map((e) => PurchaseItemApproval(e as Map<String, dynamic>)).toList();
+    return list
+        .whereType<Map>()
+        .map((e) => PurchaseItemApproval(e.cast<String, dynamic>()))
+        .toList();
   }
 
   Map<String, dynamic> toJson() => raw;
@@ -400,9 +441,28 @@ class PurchaseItemApproval {
   int get id => (raw['id'] as num?)?.toInt() ?? 0;
   String get status => (raw['status'] as String?) ?? '';
   String? get role => raw['role'] as String?;
-  int? get approverId => (raw['approver_id'] as num?)?.toInt();
+  int? get approverUserId =>
+      (raw['approver_user_id'] as num?)?.toInt() ??
+      (raw['approver_id'] as num?)?.toInt();
+  int? get approverId => approverUserId;
   String? get approverName => raw['approver_name'] as String?;
-  
+  int get sequence => (raw['sequence'] as num?)?.toInt() ?? 0;
+  int get round => (raw['round'] as num?)?.toInt() ?? 1;
+  String get valueSnapshot => raw['value_snapshot']?.toString() ?? '0';
+  String? get reason => raw['reason'] as String?;
+  DateTime? get requestedAt => (raw['requested_at'] is String)
+      ? DateTime.tryParse(raw['requested_at'] as String)
+      : null;
+  DateTime? get dueAt => (raw['due_at'] is String)
+      ? DateTime.tryParse(raw['due_at'] as String)
+      : null;
+  DateTime? get decidedAt => (raw['decided_at'] is String)
+      ? DateTime.tryParse(raw['decided_at'] as String)
+      : null;
+  int? get decidedByUserId => (raw['decided_by_user_id'] as num?)?.toInt();
+  String? get decidedByName => raw['decided_by_name'] as String?;
+  bool get isOverdue => raw['is_overdue'] == true;
+
   Map<String, dynamic> toJson() => raw;
 }
 
@@ -414,8 +474,10 @@ class PurchaseItemQuote {
   int get id => (raw['id'] as num?)?.toInt() ?? 0;
   int get supplierId => (raw['supplier_id'] as num?)?.toInt() ?? 0;
   String get supplierName => (raw['supplier_name'] as String?) ?? '';
-  double get unitPrice => double.tryParse(raw['unit_price']?.toString() ?? '0') ?? 0.0;
-  double get totalPrice => double.tryParse(raw['total_price']?.toString() ?? '0') ?? 0.0;
+  double get unitPrice =>
+      double.tryParse(raw['unit_price']?.toString() ?? '0') ?? 0.0;
+  double get totalPrice =>
+      double.tryParse(raw['total_price']?.toString() ?? '0') ?? 0.0;
   int get deliveryDays => (raw['delivery_days'] as num?)?.toInt() ?? 0;
   String? get conditions => raw['conditions'] as String?;
   String? get validUntil => raw['valid_until'] as String?;
@@ -431,7 +493,14 @@ class Supplier {
 
   int get id => (raw['id'] as num?)?.toInt() ?? 0;
   String get name => (raw['name'] as String?) ?? '';
-  String? get cnpj => raw['cnpj'] as String?;
+  String? get taxId =>
+      (raw['tax_id'] as String?) ?? (raw['cnpj'] as String?);
+  String? get cnpj => taxId;
+  String? get contactName => raw['contact_name'] as String?;
+  String? get email => raw['email'] as String?;
+  String? get phone => raw['phone'] as String?;
+  String? get notes => raw['notes'] as String?;
+  bool get isActive => (raw['is_active'] as bool?) ?? true;
 
   Map<String, dynamic> toJson() => raw;
 }
@@ -455,8 +524,44 @@ class PurchaseDashboard {
   final Map<String, dynamic> raw;
   const PurchaseDashboard(this.raw);
 
-  int get totalRequests => (raw['total_requests'] as num?)?.toInt() ?? 0;
-  int get pendingApproval => (raw['pending_approval'] as num?)?.toInt() ?? 0;
-  int get approved => (raw['approved'] as num?)?.toInt() ?? 0;
-  int get rejected => (raw['rejected'] as num?)?.toInt() ?? 0;
+  int get requests =>
+      (raw['requests'] as num?)?.toInt() ??
+      (raw['total_requests'] as num?)?.toInt() ??
+      0;
+  int get items => (raw['items'] as num?)?.toInt() ?? 0;
+  int get awaitingValidation =>
+      (raw['awaiting_validation'] as num?)?.toInt() ?? 0;
+  int get awaitingApproval =>
+      (raw['awaiting_approval'] as num?)?.toInt() ??
+      (raw['pending_approval'] as num?)?.toInt() ??
+      0;
+  int get purchased => (raw['purchased'] as num?)?.toInt() ?? 0;
+  int get partiallyReceived =>
+      (raw['partially_received'] as num?)?.toInt() ?? 0;
+  int get overdueApprovals =>
+      (raw['overdue_approvals'] as num?)?.toInt() ?? 0;
+
+  double get totalSpent =>
+      double.tryParse(raw['total_spent']?.toString() ?? '0') ?? 0.0;
+  double get potentialSavings =>
+      double.tryParse(raw['potential_savings']?.toString() ?? '0') ?? 0.0;
+  double? get averageCycleHours => (raw['average_cycle_hours'] as num?)?.toDouble();
+
+  List<Map<String, dynamic>> _listOfMaps(String key) {
+    final v = raw[key];
+    if (v is! List) return const [];
+    return v
+        .whereType<Map>()
+        .map((e) => e.cast<String, dynamic>())
+        .toList();
+  }
+
+  List<Map<String, dynamic>> get averageStageHours =>
+      _listOfMaps('average_stage_hours');
+  List<Map<String, dynamic>> get byFarm => _listOfMaps('by_farm');
+  List<Map<String, dynamic>> get bySector => _listOfMaps('by_sector');
+  List<Map<String, dynamic>> get byPriority => _listOfMaps('by_priority');
+  List<Map<String, dynamic>> get byRequester => _listOfMaps('by_requester');
+  List<Map<String, dynamic>> get bySupplier => _listOfMaps('by_supplier');
+  List<Map<String, dynamic>> get byProduct => _listOfMaps('by_product');
 }

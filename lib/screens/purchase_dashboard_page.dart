@@ -44,13 +44,13 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
       return;
     }
 
+    final client = MobileApiClient(
+      apiBaseUrl: session.apiBaseUrl.trim(),
+      apiKey: session.apiKey.trim(),
+      employeeCode: session.employeeCode,
+      requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
+    );
     try {
-      final client = MobileApiClient(
-        apiBaseUrl: session.apiBaseUrl.trim(),
-        apiKey: session.apiKey.trim(),
-        employeeCode: session.employeeCode,
-        requestTimeout: Duration(seconds: session.requestTimeoutSeconds),
-      );
       final api = MobileApiServices(client: client);
       final dash = await api.getPurchaseDashboard();
 
@@ -68,10 +68,12 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
           _error = msg.isNotEmpty ? msg : 'Erro ao carregar dashboard.';
         });
       }
+    } finally {
+      client.dispose();
     }
   }
 
-  Widget _buildMetricCard(String title, int value, IconData icon, Color color) {
+  Widget _buildMetricCard(String title, String value, IconData icon, Color color) {
     return Card(
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -86,8 +88,9 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
             Icon(icon, size: 32, color: color),
             const SizedBox(height: AppSpacing.sm),
             Text(
-              value.toString(),
-              style: context.textStyles.headlineMedium?.bold,
+              value,
+              textAlign: TextAlign.center,
+              style: context.textStyles.headlineSmall?.bold,
             ),
             const SizedBox(height: AppSpacing.xs),
             Text(
@@ -100,6 +103,9 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
       ),
     );
   }
+
+  String _formatCurrency(double value) =>
+      'R\$ ${value.toStringAsFixed(2).replaceAll('.', ',')}';
 
   @override
   Widget build(BuildContext context) {
@@ -128,33 +134,72 @@ class _PurchaseDashboardPageState extends State<PurchaseDashboardPage> {
                       crossAxisCount: 2,
                       mainAxisSpacing: AppSpacing.md,
                       crossAxisSpacing: AppSpacing.md,
-                      childAspectRatio: 1.0,
+                      childAspectRatio: 1.05,
                     ),
                     delegate: SliverChildListDelegate([
                       _buildMetricCard(
-                        'Total',
-                        _dashboard!.totalRequests,
+                        'Solicitações',
+                        _dashboard!.requests.toString(),
                         Icons.list_alt,
                         AppColors.brandRed,
                       ),
                       _buildMetricCard(
-                        'Pendentes',
-                        _dashboard!.pendingApproval,
+                        'Itens',
+                        _dashboard!.items.toString(),
+                        Icons.inventory_2_outlined,
+                        AppColors.info,
+                      ),
+                      _buildMetricCard(
+                        'Em Validação',
+                        _dashboard!.awaitingValidation.toString(),
+                        Icons.fact_check_outlined,
+                        AppColors.warning,
+                      ),
+                      _buildMetricCard(
+                        'Em Aprovação',
+                        _dashboard!.awaitingApproval.toString(),
                         Icons.pending_actions,
                         AppColors.warning,
                       ),
                       _buildMetricCard(
-                        'Aprovadas',
-                        _dashboard!.approved,
-                        Icons.check_circle_outline,
+                        'Comprados',
+                        _dashboard!.purchased.toString(),
+                        Icons.shopping_bag_outlined,
                         AppColors.success,
                       ),
                       _buildMetricCard(
-                        'Rejeitadas',
-                        _dashboard!.rejected,
-                        Icons.cancel_outlined,
-                        AppColors.error,
+                        'Receb. Parcial',
+                        _dashboard!.partiallyReceived.toString(),
+                        Icons.local_shipping_outlined,
+                        AppColors.info,
                       ),
+                      _buildMetricCard(
+                        'Aprov. Atrasadas',
+                        _dashboard!.overdueApprovals.toString(),
+                        Icons.schedule_outlined,
+                        _dashboard!.overdueApprovals > 0
+                            ? AppColors.error
+                            : AppColors.textSecondary,
+                      ),
+                      _buildMetricCard(
+                        'Total Gasto',
+                        _formatCurrency(_dashboard!.totalSpent),
+                        Icons.payments_outlined,
+                        AppColors.success,
+                      ),
+                      _buildMetricCard(
+                        'Economia Potencial',
+                        _formatCurrency(_dashboard!.potentialSavings),
+                        Icons.savings_outlined,
+                        AppColors.success,
+                      ),
+                      if (_dashboard!.averageCycleHours != null)
+                        _buildMetricCard(
+                          'Ciclo Médio',
+                          '${_dashboard!.averageCycleHours!.toStringAsFixed(1)}h',
+                          Icons.timelapse_outlined,
+                          AppColors.info,
+                        ),
                     ]),
                   ),
                 ),

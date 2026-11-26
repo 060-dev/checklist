@@ -56,6 +56,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
       return;
     }
 
+    final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
     final client = MobileApiClient(
       apiBaseUrl: session.apiBaseUrl.trim(),
       apiKey: session.apiKey.trim(),
@@ -65,7 +66,10 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
     final api = MobileApiServices(client: client);
 
     try {
-      final detail = await api.getPurchaseDetail(requestId: widget.requestId);
+      final detail = await api.getPurchaseDetail(
+        requestId: widget.requestId,
+        viewAll: useAllEndpoint,
+      );
       unawaited(
         LocalCacheService.instance.savePurchaseDetail(
           employeeId,
@@ -110,6 +114,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
           _loading = false;
         });
       }
+    } finally {
+      client.dispose();
     }
   }
 
@@ -129,46 +135,31 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
         fg = AppColors.textPrimary;
         label = 'Rascunho';
         break;
-      case 'pending':
-      case 'submitted':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Pendente';
-        break;
-      case 'in_triage':
-      case 'triage':
       case 'awaiting_validation':
         bg = AppColors.warningLight;
         fg = AppColors.warning;
         label = 'Em Validação';
-        break;
-      case 'in_quote':
-      case 'quoting':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Em Cotação';
         break;
       case 'in_progress':
         bg = AppColors.infoLight;
         fg = AppColors.info;
         label = 'Em Andamento';
         break;
-      case 'in_approval':
-      case 'awaiting_approval':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Em Aprovação';
+      case 'partially_completed':
+        bg = AppColors.infoLight;
+        fg = AppColors.info;
+        label = 'Parcial';
         break;
-      case 'approved':
+      case 'completed':
         bg = AppColors.successLight;
         fg = AppColors.success;
-        label = 'Aprovada';
+        label = 'Concluída';
         break;
-      case 'rejected':
+      case 'cancelled':
       case 'canceled':
         bg = AppColors.errorLight;
         fg = AppColors.error;
-        label = status == 'canceled' ? 'Cancelada' : 'Rejeitada';
+        label = 'Cancelada';
         break;
       default:
         bg = AppColors.surfaceVariant;
@@ -193,24 +184,31 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
     switch (status) {
       case 'draft':
         return 'Rascunho';
-      case 'pending':
-        return 'Pendente';
-      case 'in_triage':
-        return 'Em Triagem';
       case 'awaiting_validation':
         return 'Em Validação';
+      case 'in_analysis':
+        return 'Em Análise';
+      case 'returned':
+        return 'Devolvido';
+      case 'cancelled':
+      case 'canceled':
+        return 'Cancelado';
+      case 'quoting':
+        return 'Em Cotação';
+      case 'awaiting_approval':
+        return 'Em Aprovação';
+      case 'information_requested':
+        return 'Info. Solicitada';
       case 'approved':
         return 'Aprovado';
       case 'rejected':
         return 'Rejeitado';
-      case 'canceled':
-        return 'Cancelado';
-      case 'adjusted':
-        return 'Ajustado';
-      case 'quoting':
-        return 'Em Cotação';
-      case 'in_progress':
-        return 'Em Andamento';
+      case 'purchased':
+        return 'Comprado';
+      case 'partially_received':
+        return 'Receb. Parcial';
+      case 'received':
+        return 'Recebido';
       default:
         return status;
     }
@@ -228,6 +226,79 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
   bool _canManage(AppSession session) {
     if (_detail == null) return false;
     return session.purchaseCapabilities.manage;
+  }
+
+  PurchaseItemApproval? _findActionableApproval(
+    AppSession session,
+    PurchaseItem item,
+  ) {
+    final cap = session.purchaseCapabilities;
+    final currentUserId = session.purchaseCurrentUser?.id;
+    final pending = item.approvals.where((a) => a.status == 'pending').toList();
+    if (pending.isEmpty) return null;
+
+    if (currentUserId != null) {
+      for (final a in pending) {
+        if (a.approverUserId == currentUserId) {
+          if (cap.decideAssignedApprovals || cap.decideAllApprovals) return a;
+        }
+      }
+    }
+    if (cap.decideAllApprovals) {
+      return pending.first;
+    }
+    return null;
+  }
+
+  bool _canDecideApproval(AppSession session, PurchaseItem item) {
+    if (item.status != 'awaiting_approval') return false;
+    return _findActionableApproval(session, item) != null;
+  }
+
+  List<PopupMenuEntry<String>> _buildItemMenuEntries(
+    PurchaseItem item, {
+    required bool canManage,
+    required bool canDecideApproval,
+  }) {
+    return [
+      if (canManage &&
+          (item.status == 'awaiting_validation' ||
+              item.status == 'in_analysis'))
+        const PopupMenuItem(
+          value: 'triage',
+          child: Text('Fazer Triagem'),
+        ),
+      if (canManage &&
+          (item.status == 'quoting' || item.status == 'information_requested'))
+        const PopupMenuItem(
+          value: 'quote',
+          child: Text('Adicionar Cotação'),
+        ),
+      if (canManage &&
+          (item.status == 'quoting' ||
+              item.status == 'information_requested') &&
+          (item.selectedQuoteId != null || item.quotes.isNotEmpty))
+        const PopupMenuItem(
+          value: 'request_approval',
+          child: Text('Enviar p/ Aprovação'),
+        ),
+      if (canDecideApproval && item.status == 'awaiting_approval')
+        const PopupMenuItem(
+          value: 'decision',
+          child: Text('Decidir Aprovação'),
+        ),
+      if (canManage && item.status == 'approved')
+        const PopupMenuItem(
+          value: 'purchase',
+          child: Text('Registrar Compra'),
+        ),
+      if (canManage &&
+          (item.status == 'purchased' || item.status == 'partially_received'))
+        const PopupMenuItem(
+          value: 'receipt',
+          child: Text('Registrar Recebimento'),
+        ),
+    ];
   }
 
   @override
@@ -284,6 +355,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(content: Text('Erro ao enviar: $msg')),
                       );
+                    } finally {
+                      client.dispose();
                     }
                   } else {
                     try {
@@ -511,60 +584,61 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                                         ],
                                       ],
                                     ),
-                                    if (canManage) ...[
-                                      const SizedBox(width: AppSpacing.sm),
-                                      PopupMenuButton<String>(
-                                        icon: const Icon(
-                                          Icons.more_vert,
-                                          color: AppColors.textSecondary,
-                                        ),
-                                        onSelected: (val) {
-                                          if (val == 'triage') {
-                                            _showTriageDialog(item);
-                                          } else if (val == 'quote') {
-                                            _showQuoteDialog(item);
-                                          } else if (val == 'request_approval') {
-                                            _requestApproval(item);
-                                          } else if (val == 'decision') {
-                                            _showApprovalDecisionDialog(item);
-                                          } else if (val == 'purchase') {
-                                            _showPurchaseDialog(item);
-                                          } else if (val == 'receipt') {
-                                            _showReceiptDialog(item);
+                                    if (canManage ||
+                                        _canDecideApproval(session, item)) ...[
+                                      Builder(
+                                        builder: (context) {
+                                          final menuItems =
+                                              _buildItemMenuEntries(
+                                            item,
+                                            canManage: canManage,
+                                            canDecideApproval:
+                                                _canDecideApproval(
+                                              session,
+                                              item,
+                                            ),
+                                          );
+                                          if (menuItems.isEmpty) {
+                                            return const SizedBox.shrink();
                                           }
+                                          return Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              const SizedBox(
+                                                width: AppSpacing.sm,
+                                              ),
+                                              PopupMenuButton<String>(
+                                                icon: const Icon(
+                                                  Icons.more_vert,
+                                                  color:
+                                                      AppColors.textSecondary,
+                                                ),
+                                                onSelected: (val) {
+                                                  if (val == 'triage') {
+                                                    _showTriageDialog(item);
+                                                  } else if (val == 'quote') {
+                                                    _showQuoteDialog(item);
+                                                  } else if (val ==
+                                                      'request_approval') {
+                                                    _requestApproval(item);
+                                                  } else if (val ==
+                                                      'decision') {
+                                                    _showApprovalDecisionDialog(
+                                                      item,
+                                                    );
+                                                  } else if (val ==
+                                                      'purchase') {
+                                                    _showPurchaseDialog(item);
+                                                  } else if (val == 'receipt') {
+                                                    _showReceiptDialog(item);
+                                                  }
+                                                },
+                                                itemBuilder: (context) =>
+                                                    menuItems,
+                                              ),
+                                            ],
+                                          );
                                         },
-                                        itemBuilder: (context) => [
-                                          if (item.status == 'awaiting_validation' || item.status == 'draft')
-                                            const PopupMenuItem(
-                                              value: 'triage',
-                                              child: Text('Fazer Triagem'),
-                                            ),
-                                          if (item.status == 'quoting')
-                                            const PopupMenuItem(
-                                              value: 'quote',
-                                              child: Text('Adicionar Cotação'),
-                                            ),
-                                          if (item.status == 'quoting' && item.selectedQuoteId != null)
-                                            const PopupMenuItem(
-                                              value: 'request_approval',
-                                              child: Text('Enviar p/ Aprovação'),
-                                            ),
-                                          if (item.status == 'approving')
-                                            const PopupMenuItem(
-                                              value: 'decision',
-                                              child: Text('Decidir Aprovação'),
-                                            ),
-                                          if (item.status == 'approved' || item.status == 'partially_received')
-                                            const PopupMenuItem(
-                                              value: 'purchase',
-                                              child: Text('Registrar Compra (NF)'),
-                                            ),
-                                          if (item.status == 'purchased' || item.status == 'partially_received')
-                                            const PopupMenuItem(
-                                              value: 'receipt',
-                                              child: Text('Registrar Recebimento'),
-                                            ),
-                                        ],
                                       ),
                                     ],
                                   ],
@@ -779,7 +853,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                           child: Text('Cancelar item'),
                         ),
                         DropdownMenuItem(
-                          value: 'adjust',
+                          value: 'adjust_quantity',
                           child: Text('Ajustar quantidade'),
                         ),
                       ],
@@ -787,7 +861,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                         if (val != null) setDialogState(() => action = val);
                       },
                     ),
-                    if (action == 'adjust') ...[
+                    if (action == 'adjust_quantity') ...[
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: qtyCtrl,
@@ -801,13 +875,13 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                     ],
                     if (action == 'return' ||
                         action == 'cancel' ||
-                        action == 'adjust') ...[
+                        action == 'adjust_quantity') ...[
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: reasonCtrl,
                         decoration: InputDecoration(
                           labelText:
-                              'Motivo ${action == 'adjust' ? '(opcional)' : '(obrigatório)'}',
+                              'Motivo ${action == 'adjust_quantity' ? '(opcional)' : '(obrigatório)'}',
                         ),
                         maxLines: 2,
                       ),
@@ -834,7 +908,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                       item: item,
                       action: action,
                       reason: reasonCtrl.text.trim(),
-                      quantity: action == 'adjust'
+                      quantity: action == 'adjust_quantity'
                           ? double.tryParse(qtyCtrl.text.replaceAll(',', '.'))
                           : null,
                     );
@@ -895,6 +969,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Erro na triagem: $msg')));
+    } finally {
+      client.dispose();
     }
   }
 
@@ -917,6 +993,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
     try {
       suppliers = await api.listSuppliers();
     } catch (e) {
+      client.dispose();
       if (!mounted) return;
       Navigator.pop(context); // close loading
       ScaffoldMessenger.of(context).showSnackBar(
@@ -924,10 +1001,14 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
       );
       return;
     }
-    if (!mounted) return;
+    if (!mounted) {
+      client.dispose();
+      return;
+    }
     Navigator.pop(context); // close loading
 
     if (suppliers.isEmpty) {
+      client.dispose();
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Nenhum fornecedor cadastrado.')),
       );
@@ -1037,6 +1118,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                       ScaffoldMessenger.of(
                         context,
                       ).showSnackBar(SnackBar(content: Text('Erro: $e')));
+                    } finally {
+                      client.dispose();
                     }
                   },
                   child: const Text('Salvar'),
@@ -1046,7 +1129,7 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
           },
         );
       },
-    );
+    ).whenComplete(client.dispose);
   }
 
   Future<void> _selectQuote(PurchaseItem item, PurchaseItemQuote quote) async {
@@ -1085,6 +1168,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text('Erro: $e')));
+    } finally {
+      client.dispose();
     }
   }
 
@@ -1121,22 +1206,22 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
       if (!mounted) return;
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $e')));
+    } finally {
+      client.dispose();
     }
   }
 
   Future<void> _showApprovalDecisionDialog(PurchaseItem item) async {
-    final activeApproval = item.approvals.cast<PurchaseItemApproval?>().firstWhere(
-      (a) => a?.status == 'pending',
-      orElse: () => null,
-    );
+    final session = context.read<AppSession>();
+    final activeApproval = _findActionableApproval(session, item);
     if (activeApproval == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Aprovação não encontrada')),
+        const SnackBar(content: Text('Aprovação pendente não encontrada para seu usuário.')),
       );
       return;
     }
 
-    String decision = 'approve';
+    String action = 'approve';
     String reason = '';
     String paymentMethod = 'boleto';
     String paymentMethodOther = '';
@@ -1153,36 +1238,37 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     DropdownButtonFormField<String>(
-                      initialValue: decision,
+                      initialValue: action,
                       decoration: const InputDecoration(labelText: 'Decisão'),
                       items: const [
                         DropdownMenuItem(value: 'approve', child: Text('Aprovar')),
                         DropdownMenuItem(value: 'reject', child: Text('Rejeitar')),
-                        DropdownMenuItem(value: 'info_requested', child: Text('Pedir Informação')),
+                        DropdownMenuItem(
+                          value: 'request_information',
+                          child: Text('Pedir Informação'),
+                        ),
                       ],
                       onChanged: (val) {
                         if (val != null) {
-                          setState(() => decision = val);
+                          setState(() => action = val);
                         }
                       },
                     ),
                     const SizedBox(height: AppSpacing.md),
-                    if (decision != 'approve')
+                    if (action != 'approve')
                       TextFormField(
                         decoration: const InputDecoration(labelText: 'Motivo'),
                         onChanged: (val) => reason = val,
                       ),
-                    if (decision == 'approve') ...[
+                    if (action == 'approve') ...[
                       DropdownButtonFormField<String>(
                         initialValue: paymentMethod,
                         decoration: const InputDecoration(labelText: 'Forma de Pagamento'),
                         items: const [
                           DropdownMenuItem(value: 'boleto', child: Text('Boleto')),
                           DropdownMenuItem(value: 'pix', child: Text('Pix')),
-                          DropdownMenuItem(value: 'cash', child: Text('Dinheiro')),
                           DropdownMenuItem(value: 'debit', child: Text('Débito')),
                           DropdownMenuItem(value: 'credit', child: Text('Crédito')),
-                          DropdownMenuItem(value: 'bank_transfer', child: Text('Transferência')),
                           DropdownMenuItem(value: 'other', child: Text('Outro')),
                         ],
                         onChanged: (val) {
@@ -1227,10 +1313,13 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                     try {
                       final res = await api.makeApprovalDecision(
                         approvalId: activeApproval.id,
-                        decision: decision,
+                        action: action,
                         reason: reason,
-                        paymentMethod: decision == 'approve' ? paymentMethod : null,
-                        paymentMethodOther: paymentMethod == 'other' ? paymentMethodOther : null,
+                        paymentMethod: action == 'approve' ? paymentMethod : null,
+                        paymentMethodOther:
+                            action == 'approve' && paymentMethod == 'other'
+                                ? paymentMethodOther
+                                : null,
                         idempotencyKey: const Uuid().v4(),
                       );
                       if (!mounted) return;
@@ -1245,7 +1334,10 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                     } catch (e) {
                       if (!mounted) return;
                       Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $e')));
+                      final msg = e is MobileApiException ? e.message : e.toString();
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $msg')));
+                    } finally {
+                      client.dispose();
                     }
                   },
                   child: const Text('Salvar'),
@@ -1259,62 +1351,239 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
   }
 
   Future<void> _showPurchaseDialog(PurchaseItem item) async {
-    String invoiceNumber = '';
+    final session = context.read<AppSession>();
+    final loadClient = MobileApiClient(
+      apiBaseUrl: session.apiBaseUrl,
+      apiKey: session.apiKey,
+      employeeCode: session.employeeCode ?? '',
+    );
+    final loadApi = MobileApiServices(client: loadClient);
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(child: CircularProgressIndicator()),
+    );
+
+    List<Supplier> suppliers;
+    try {
+      suppliers = await loadApi.listSuppliers();
+    } catch (e) {
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erro ao carregar fornecedores: $e')),
+      );
+      return;
+    } finally {
+      loadClient.dispose();
+    }
+    if (!mounted) return;
+    Navigator.pop(context);
+
+    if (suppliers.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nenhum fornecedor cadastrado.')),
+      );
+      return;
+    }
+
+    PurchaseItemQuote? selectedQuote;
+    if (item.selectedQuoteId != null) {
+      selectedQuote = item.quotes
+          .where((q) => q.id == item.selectedQuoteId)
+          .firstOrNull;
+    }
+
+    int? supplierId = selectedQuote?.supplierId ?? suppliers.first.id;
+    if (!suppliers.any((s) => s.id == supplierId)) {
+      supplierId = suppliers.first.id;
+    }
+
+    final today = DateTime.now();
+    String formatYmd(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    final qtyCtrl = TextEditingController(text: item.quantity);
+    final priceCtrl = TextEditingController(
+      text: selectedQuote != null ? selectedQuote.unitPrice.toStringAsFixed(2) : '',
+    );
+    final orderCtrl = TextEditingController();
+    final invoiceCtrl = TextEditingController();
+    final emergencyReasonCtrl = TextEditingController();
+    DateTime purchasedDate = today;
+    bool isEmergency = false;
+
     await showDialog(
       context: context,
       builder: (context) {
-        return AlertDialog(
-          title: const Text('Registrar Compra'),
-          content: TextFormField(
-            decoration: const InputDecoration(labelText: 'Número da Nota Fiscal (opcional)'),
-            onChanged: (val) => invoiceNumber = val,
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                Navigator.pop(context);
-                final session = context.read<AppSession>();
-                final client = MobileApiClient(
-                  apiBaseUrl: session.apiBaseUrl,
-                  apiKey: session.apiKey,
-                  employeeCode: session.employeeCode ?? '',
-                );
-                final api = MobileApiServices(client: client);
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Registrar Compra'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    DropdownButtonFormField<int>(
+                      isExpanded: true,
+                      initialValue: supplierId,
+                      decoration: const InputDecoration(labelText: 'Fornecedor *'),
+                      items: suppliers
+                          .map(
+                            (s) => DropdownMenuItem(
+                              value: s.id,
+                              child: Text(s.name, overflow: TextOverflow.ellipsis),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setDialogState(() => supplierId = val);
+                      },
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
+                      controller: qtyCtrl,
+                      decoration: InputDecoration(
+                        labelText: 'Quantidade (${item.unit}) *',
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
+                      controller: priceCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Preço Unitário (R\$) *',
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final picked = await showDatePicker(
+                          context: context,
+                          firstDate: DateTime(today.year - 2),
+                          lastDate: today.add(const Duration(days: 30)),
+                          initialDate: purchasedDate,
+                        );
+                        if (picked != null) {
+                          setDialogState(() => purchasedDate = picked);
+                        }
+                      },
+                      icon: const Icon(Icons.calendar_today, size: 18),
+                      label: Text('Data da compra: ${formatYmd(purchasedDate)}'),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
+                      controller: orderCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Número do Pedido (opcional)',
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    TextFormField(
+                      controller: invoiceCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Número da Nota Fiscal (opcional)',
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Compra emergencial'),
+                      value: isEmergency,
+                      onChanged: (v) => setDialogState(() => isEmergency = v ?? false),
+                    ),
+                    if (isEmergency) ...[
+                      TextFormField(
+                        controller: emergencyReasonCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Motivo da emergência *',
+                        ),
+                        maxLines: 2,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final qty = double.tryParse(qtyCtrl.text.trim().replaceAll(',', '.'));
+                    final unitPrice = double.tryParse(priceCtrl.text.trim().replaceAll(',', '.'));
+                    if (supplierId == null || qty == null || qty <= 0 || unitPrice == null || unitPrice <= 0) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Preencha fornecedor, quantidade e preço unitário válidos.'),
+                        ),
+                      );
+                      return;
+                    }
+                    if (isEmergency && emergencyReasonCtrl.text.trim().isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('Informe o motivo da compra emergencial.'),
+                        ),
+                      );
+                      return;
+                    }
 
-                showDialog(
-                  context: context,
-                  barrierDismissible: false,
-                  builder: (_) => const Center(child: CircularProgressIndicator()),
-                );
-
-                try {
-                  final res = await api.registerPurchase(
-                    itemId: item.id,
-                    invoiceNumber: invoiceNumber,
-                    idempotencyKey: const Uuid().v4(),
-                  );
-                  if (!mounted) return;
-                  Navigator.pop(context);
-                  if (res.success) {
-                    _load();
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text(res.message ?? 'Erro ao registrar compra')),
+                    Navigator.pop(context);
+                    final client = MobileApiClient(
+                      apiBaseUrl: session.apiBaseUrl,
+                      apiKey: session.apiKey,
+                      employeeCode: session.employeeCode ?? '',
                     );
-                  }
-                } catch (e) {
-                  if (!mounted) return;
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $e')));
-                }
-              },
-              child: const Text('Salvar'),
-            ),
-          ],
+                    final api = MobileApiServices(client: client);
+
+                    showDialog(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => const Center(child: CircularProgressIndicator()),
+                    );
+
+                    try {
+                      final res = await api.registerPurchase(
+                        itemId: item.id,
+                        supplierId: supplierId!,
+                        quantity: qty,
+                        unitPrice: unitPrice,
+                        purchasedOn: formatYmd(purchasedDate),
+                        quoteId: selectedQuote?.id,
+                        orderNumber: orderCtrl.text.trim(),
+                        invoiceNumber: invoiceCtrl.text.trim(),
+                        isEmergency: isEmergency,
+                        emergencyReason: isEmergency ? emergencyReasonCtrl.text.trim() : null,
+                        idempotencyKey: const Uuid().v4(),
+                      );
+                      if (!mounted) return;
+                      Navigator.pop(context);
+                      if (res.success) {
+                        _load();
+                      } else {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(res.message ?? 'Erro ao registrar compra')),
+                        );
+                      }
+                    } catch (e) {
+                      if (!mounted) return;
+                      Navigator.pop(context);
+                      final msg = e is MobileApiException ? e.message : e.toString();
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $msg')));
+                    } finally {
+                      client.dispose();
+                    }
+                  },
+                  child: const Text('Salvar'),
+                ),
+              ],
+            );
+          },
         );
       },
     );
@@ -1392,6 +1661,8 @@ class _PurchaseDetailPageState extends State<PurchaseDetailPage> {
                   if (!mounted) return;
                   Navigator.pop(context);
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Erro: $e')));
+                } finally {
+                  client.dispose();
                 }
               },
               child: const Text('Salvar'),

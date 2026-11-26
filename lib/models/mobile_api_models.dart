@@ -116,6 +116,13 @@ class ExecutionSummary {
   final String status;
   final String? completionStatus;
   final DateTime? scheduledFor;
+  final bool isFloating;
+  final String? shiftLabel;
+  final DateTime? windowStartAt;
+  final DateTime? windowEndAt;
+  final Map<String, dynamic>? deviceTiming;
+  final Map<String, dynamic>? result;
+  final Map<String, dynamic> translations;
 
   const ExecutionSummary({
     required this.executionId,
@@ -128,6 +135,13 @@ class ExecutionSummary {
     required this.status,
     this.completionStatus,
     this.scheduledFor,
+    this.isFloating = false,
+    this.shiftLabel,
+    this.windowStartAt,
+    this.windowEndAt,
+    this.deviceTiming,
+    this.result,
+    this.translations = const {},
   });
 
   factory ExecutionSummary.fromJson(Map<String, dynamic> json) =>
@@ -154,6 +168,23 @@ class ExecutionSummary {
         scheduledFor: (json['scheduled_for'] is String)
             ? DateTime.tryParse(json['scheduled_for'] as String)
             : null,
+        isFloating: json['is_floating'] == true,
+        shiftLabel: json['shift_label'] as String?,
+        windowStartAt: (json['window_start_at'] is String)
+            ? DateTime.tryParse(json['window_start_at'] as String)
+            : null,
+        windowEndAt: (json['window_end_at'] is String)
+            ? DateTime.tryParse(json['window_end_at'] as String)
+            : null,
+        deviceTiming: (json['device_timing'] is Map)
+            ? (json['device_timing'] as Map).cast<String, dynamic>()
+            : null,
+        result: (json['result'] is Map)
+            ? (json['result'] as Map).cast<String, dynamic>()
+            : null,
+        translations: (json['translations'] is Map)
+            ? (json['translations'] as Map).cast<String, dynamic>()
+            : const {},
       );
 
   Map<String, dynamic> toJson() => {
@@ -167,6 +198,13 @@ class ExecutionSummary {
     'status': status,
     'completion_status': completionStatus,
     'scheduled_for': scheduledFor?.toIso8601String(),
+    'is_floating': isFloating,
+    if (shiftLabel != null) 'shift_label': shiftLabel,
+    if (windowStartAt != null) 'window_start_at': windowStartAt!.toIso8601String(),
+    if (windowEndAt != null) 'window_end_at': windowEndAt!.toIso8601String(),
+    if (deviceTiming != null) 'device_timing': deviceTiming,
+    if (result != null) 'result': result,
+    if (translations.isNotEmpty) 'translations': translations,
   };
 }
 
@@ -194,6 +232,23 @@ class ExecutionDetail {
   String? get location => raw['location'] as String?;
   String get status => (raw['status'] as String?) ?? 'pending';
   String? get completionStatus => raw['completion_status'] as String?;
+  bool get isFloating => raw['is_floating'] == true;
+  String? get shiftLabel => raw['shift_label'] as String?;
+  DateTime? get windowStartAt => (raw['window_start_at'] is String)
+      ? DateTime.tryParse(raw['window_start_at'] as String)
+      : null;
+  DateTime? get windowEndAt => (raw['window_end_at'] is String)
+      ? DateTime.tryParse(raw['window_end_at'] as String)
+      : null;
+  Map<String, dynamic>? get deviceTiming => (raw['device_timing'] is Map)
+      ? (raw['device_timing'] as Map).cast<String, dynamic>()
+      : null;
+  Map<String, dynamic>? get result => (raw['result'] is Map)
+      ? (raw['result'] as Map).cast<String, dynamic>()
+      : null;
+  Map<String, dynamic> get translations => (raw['translations'] is Map)
+      ? (raw['translations'] as Map).cast<String, dynamic>()
+      : const {};
   DateTime? get dueAt => (raw['due_at'] is String)
       ? DateTime.tryParse(raw['due_at'] as String)
       : null;
@@ -242,6 +297,7 @@ class MobileEvidenceRef {
   final String sha256;
   final String? transcription;
   final DateTime? transcribedAt;
+  final Map<String, dynamic>? captureMetadata;
 
   const MobileEvidenceRef({
     required this.id,
@@ -252,6 +308,7 @@ class MobileEvidenceRef {
     required this.sha256,
     this.transcription,
     this.transcribedAt,
+    this.captureMetadata,
   });
 
   /// Checklist evidence (`MobileEvidence`) carries an explicit `kind`.
@@ -279,6 +336,9 @@ class MobileEvidenceRef {
         transcription: json['transcription'] as String?,
         transcribedAt: (json['transcribed_at'] is String)
             ? DateTime.tryParse(json['transcribed_at'] as String)
+            : null,
+        captureMetadata: (json['capture_metadata'] is Map)
+            ? (json['capture_metadata'] as Map).cast<String, dynamic>()
             : null,
       );
 }

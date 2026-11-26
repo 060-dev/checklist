@@ -31,6 +31,7 @@ const Map<String, String> _questionIdFieldFor = {
   'photos': 'photo_question_ids',
   'audios': 'audio_question_ids',
   'videos': 'video_question_ids',
+  'files': 'file_question_ids',
 };
 
 /// Real sender: dispatches a queued item via a fresh `MobileApiClient` built
@@ -41,7 +42,7 @@ const Map<String, String> _questionIdFieldFor = {
 ///   complete-with-evidence, occurrence attachments); the JSON body (if any)
 ///   rides along as a `payload` field, matching how those endpoints already
 ///   expect it live.
-/// - Items without media go out as plain JSON via POST or PATCH.
+/// - Items without media go out as plain JSON via POST, PUT, or PATCH.
 Future<void> sendQueuedMutation(
   PendingQueueItem item,
   AppSession session,
@@ -57,7 +58,14 @@ Future<void> sendQueuedMutation(
     if (item.mediaItems.isNotEmpty) {
       final fields = <MapEntry<String, String>>[];
       if (item.jsonBody.isNotEmpty) {
-        fields.add(MapEntry('payload', jsonEncode(item.jsonBody)));
+        final bodyCopy = Map<String, dynamic>.from(item.jsonBody);
+        final evidenceMeta = bodyCopy.remove('__evidence_metadata__');
+        if (bodyCopy.isNotEmpty) {
+          fields.add(MapEntry('payload', jsonEncode(bodyCopy)));
+        }
+        if (evidenceMeta is String && evidenceMeta.trim().isNotEmpty) {
+          fields.add(MapEntry('evidence_metadata', evidenceMeta));
+        }
       }
       final files = <http.MultipartFile>[];
       for (final m in item.mediaItems) {
@@ -77,6 +85,14 @@ Future<void> sendQueuedMutation(
       );
     } else if (item.method == 'PATCH') {
       await client.patchJson<Map<String, dynamic>>(
+        path: item.path,
+        body: item.jsonBody,
+        idempotencyKey: item.idempotencyKey,
+        decodeData: (json) =>
+            (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      );
+    } else if (item.method == 'PUT') {
+      await client.putJson<Map<String, dynamic>>(
         path: item.path,
         body: item.jsonBody,
         idempotencyKey: item.idempotencyKey,

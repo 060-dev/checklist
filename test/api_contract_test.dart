@@ -1,0 +1,740 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:morro_do_peo/models/checklist_question_models.dart';
+import 'package:morro_do_peo/models/purchase_models.dart';
+import 'package:morro_do_peo/services/mobile_api_client.dart';
+import 'package:morro_do_peo/services/mobile_api_services.dart';
+
+String _envelope(dynamic data) => jsonEncode({
+  'success': true,
+  'data': data,
+  'message': null,
+  'errors': <dynamic>[],
+});
+
+void main() {
+  group('Purchase models OpenAPI v0.9.0 deserialization', () {
+    test('PurchaseDashboard parses all OpenAPI fields', () {
+      final dash = PurchaseDashboard({
+        'requests': 12,
+        'items': 34,
+        'awaiting_validation': 3,
+        'awaiting_approval': 4,
+        'purchased': 5,
+        'partially_received': 2,
+        'overdue_approvals': 1,
+        'total_spent': '14500.50',
+        'potential_savings': '920.00',
+        'average_cycle_hours': 18.5,
+        'average_stage_hours': [
+          {'stage': 'quoting', 'hours': 6.2},
+        ],
+        'by_farm': [
+          {'farm_id': 1, 'name': 'Morro do Peão', 'count': 12},
+        ],
+        'by_sector': const [],
+        'by_priority': const [],
+        'by_requester': const [],
+        'by_supplier': const [],
+        'by_product': const [],
+      });
+
+      expect(dash.requests, 12);
+      expect(dash.items, 34);
+      expect(dash.awaitingValidation, 3);
+      expect(dash.awaitingApproval, 4);
+      expect(dash.purchased, 5);
+      expect(dash.partiallyReceived, 2);
+      expect(dash.overdueApprovals, 1);
+      expect(dash.totalSpent, 14500.50);
+      expect(dash.potentialSavings, 920.00);
+      expect(dash.averageCycleHours, 18.5);
+      expect(dash.averageStageHours, hasLength(1));
+      expect(dash.byFarm, hasLength(1));
+    });
+
+    test('PurchaseCapabilities parses decide_all_approvals', () {
+      final cap = PurchaseCapabilities.fromJson({
+        'create_requests': true,
+        'edit_own_requests': true,
+        'manage': true,
+        'view_all': true,
+        'configure_approvals': true,
+        'request_scope': 'all',
+        'create_for_others': true,
+        'view_suppliers': true,
+        'manage_catalogs': true,
+        'decide_assigned_approvals': false,
+        'decide_all_approvals': true,
+      });
+
+      expect(cap.decideAllApprovals, isTrue);
+      expect(cap.decideAssignedApprovals, isFalse);
+      expect(cap.canDecideAnyApproval, isTrue);
+      expect(cap.toJson()['decide_all_approvals'], isTrue);
+    });
+
+    test('PurchaseItemApproval reads approver_user_id and metadata', () {
+      final approval = PurchaseItemApproval({
+        'id': 77,
+        'approver_user_id': 19,
+        'approver_name': 'Maria',
+        'sequence': 1,
+        'round': 2,
+        'status': 'pending',
+        'value_snapshot': '1250.00',
+        'reason': null,
+        'requested_at': '2026-10-01T10:00:00Z',
+        'due_at': '2026-10-02T10:00:00Z',
+        'decided_at': null,
+        'decided_by_user_id': null,
+        'decided_by_name': null,
+        'is_overdue': true,
+      });
+
+      expect(approval.id, 77);
+      expect(approval.approverUserId, 19);
+      expect(approval.approverId, 19);
+      expect(approval.sequence, 1);
+      expect(approval.round, 2);
+      expect(approval.isOverdue, isTrue);
+    });
+
+    test('Supplier reads tax_id and contact fields', () {
+      final sup = Supplier({
+        'id': 5,
+        'name': 'Agro Peças',
+        'tax_id': '12.345.678/0001-99',
+        'contact_name': 'Carlos',
+        'email': 'contato@agro.com',
+        'phone': '11999999999',
+        'is_active': true,
+      });
+
+      expect(sup.taxId, '12.345.678/0001-99');
+      expect(sup.cnpj, '12.345.678/0001-99');
+      expect(sup.contactName, 'Carlos');
+      expect(sup.isActive, isTrue);
+    });
+  });
+
+  group('MobileApiServices OpenAPI v0.9.0 contracts', () {
+    test(
+      'listPurchaseNotifications, listProducts, and listSuppliers decode raw arrays without mock fallback',
+      () async {
+        final seenRequests = <Uri>[];
+        final mock = MockClient((req) async {
+          seenRequests.add(req.url);
+          if (req.url.path.endsWith('/me/purchase-notifications')) {
+            return http.Response(
+              _envelope([
+                {
+                  'id': 1,
+                  'request_id': 10,
+                  'item_id': 2,
+                  'kind': 'approval',
+                  'title': 'Aprovar',
+                  'message': 'Item aguardando',
+                  'read_at': null,
+                  'created_at': '2026-10-01T12:00:00Z',
+                },
+              ]),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/purchases/products')) {
+            return http.Response(
+              _envelope([
+                {
+                  'id': 3,
+                  'name': 'Cano PVC',
+                  'sku': 'PVC-50',
+                  'default_unit': 'un',
+                  'is_active': true,
+                },
+              ]),
+              200,
+            );
+          }
+          if (req.url.path.endsWith('/purchases/suppliers')) {
+            return http.Response(_envelope(<dynamic>[]), 200);
+          }
+          return http.Response(_envelope(null), 404);
+        });
+
+        final client = MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: mock,
+        );
+        final api = MobileApiServices(client: client);
+
+        final notifications = await api.listPurchaseNotifications();
+        final products = await api.listProducts();
+        final suppliers = await api.listSuppliers();
+
+        expect(notifications, hasLength(1));
+        expect(notifications.first.requestId, 10);
+        expect(products, hasLength(1));
+        expect(products.first.defaultUnit, 'un');
+        expect(suppliers, isEmpty);
+        expect(
+          seenRequests.every((u) => !u.queryParameters.containsKey('page_size')),
+          isTrue,
+        );
+      },
+    );
+
+    test('makeApprovalDecision sends action and request_information', () async {
+      late Map<String, dynamic> sentBody;
+      late String sentPath;
+      final mock = MockClient((req) async {
+        sentPath = req.url.path;
+        sentBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(_envelope(<String, dynamic>{}), 200);
+      });
+
+      final client = MobileApiClient(
+        apiBaseUrl: 'https://example.test/api/mobile/v1',
+        apiKey: 'key-123',
+        employeeCode: '12345',
+        httpClient: mock,
+      );
+      final api = MobileApiServices(client: client);
+
+      await api.makeApprovalDecision(
+        approvalId: 42,
+        action: 'request_information',
+        reason: 'Detalhar prazo',
+        idempotencyKey: 'idem-1',
+      );
+      expect(sentPath, '/api/mobile/v1/purchases/approvals/42/decision');
+      expect(sentBody['action'], 'request_information');
+      expect(sentBody.containsKey('decision'), isFalse);
+
+      await api.makeApprovalDecision(
+        approvalId: 42,
+        action: 'approve',
+        paymentMethod: 'pix',
+        idempotencyKey: 'idem-2',
+      );
+      expect(sentBody['action'], 'approve');
+      expect(sentBody['payment_method'], 'pix');
+    });
+
+    test('triagePurchaseItem sends adjust_quantity', () async {
+      late Map<String, dynamic> sentBody;
+      final mock = MockClient((req) async {
+        sentBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(_envelope(<String, dynamic>{}), 200);
+      });
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: mock,
+        ),
+      );
+
+      await api.triagePurchaseItem(
+        itemId: '99',
+        idempotencyKey: 'idem-3',
+        action: 'adjust_quantity',
+        quantity: 5,
+        reason: 'Estoque parcial',
+      );
+      expect(sentBody['action'], 'adjust_quantity');
+      expect(sentBody['quantity'], 5);
+    });
+
+    test('registerPurchase sends full PurchaseRecordCreate payload', () async {
+      late Map<String, dynamic> sentBody;
+      final mock = MockClient((req) async {
+        sentBody = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(_envelope(<String, dynamic>{}), 200);
+      });
+
+      final api = MobileApiServices(
+        client: MobileApiClient(
+          apiBaseUrl: 'https://example.test/api/mobile/v1',
+          apiKey: 'key-123',
+          employeeCode: '12345',
+          httpClient: mock,
+        ),
+      );
+
+      await api.registerPurchase(
+        itemId: 8,
+        supplierId: 12,
+        quantity: 3,
+        unitPrice: 120.5,
+        purchasedOn: '2026-10-15',
+        quoteId: 7,
+        invoiceNumber: 'NF-123',
+        isEmergency: true,
+        emergencyReason: 'Quebra de bomba',
+        idempotencyKey: 'idem-4',
+      );
+
+      expect(sentBody['supplier_id'], 12);
+      expect(sentBody['quantity'], 3);
+      expect(sentBody['unit_price'], 120.5);
+      expect(sentBody['purchased_on'], '2026-10-15');
+      expect(sentBody['quote_id'], 7);
+      expect(sentBody['invoice_number'], 'NF-123');
+      expect(sentBody['is_emergency'], isTrue);
+      expect(sentBody['emergency_reason'], 'Quebra de bomba');
+    });
+
+    test(
+      'listPurchases, getPurchaseDetail, and downloadPurchaseAttachment route by viewAll and send X-Employee-Code',
+      () async {
+        final requests = <http.Request>[];
+        final mock = MockClient((req) async {
+          requests.add(req);
+          if (req.url.path.contains('attachments')) {
+            return http.Response.bytes([1, 2, 3], 200);
+          }
+          if (req.url.path.endsWith('/requests/55') ||
+              req.url.path.endsWith('/purchases/55')) {
+            return http.Response(_envelope({'id': 55, 'items': []}), 200);
+          }
+          return http.Response(
+            _envelope({
+              'items': <dynamic>[],
+              'page': 1,
+              'page_size': 25,
+              'total': 0,
+              'pages': 1,
+            }),
+            200,
+          );
+        });
+
+        final api = MobileApiServices(
+          client: MobileApiClient(
+            apiBaseUrl: 'https://example.test/api/mobile/v1',
+            apiKey: 'key-123',
+            employeeCode: '54321',
+            httpClient: mock,
+          ),
+        );
+
+        await api.listPurchases(status: 'in_progress', viewAll: false);
+        await api.listPurchases(status: 'in_progress', viewAll: true);
+        await api.getPurchaseDetail(requestId: '55', viewAll: true);
+        final bytes = await api.downloadPurchaseAttachment(
+          attachmentId: '9',
+          viewAll: true,
+        );
+
+        expect(requests[0].url.path, '/api/mobile/v1/me/purchases');
+        expect(requests[0].url.queryParameters.containsKey('status'), isFalse);
+
+        expect(requests[1].url.path, '/api/mobile/v1/purchases/requests');
+        expect(requests[1].url.queryParameters['status'], 'in_progress');
+
+        expect(requests[2].url.path, '/api/mobile/v1/purchases/requests/55');
+
+        expect(requests[3].url.path, '/api/mobile/v1/purchases/attachments/9');
+        expect(requests[3].headers['X-Employee-Code'], '54321');
+        expect(bytes, [1, 2, 3]);
+      },
+    );
+
+    test(
+      'completeExecutionWithEvidence includes files, file_question_ids, and evidence_metadata',
+      () async {
+        late String rawBody;
+        final mock = MockClient((req) async {
+          rawBody = req.body;
+          return http.Response(_envelope(<String, dynamic>{}), 200);
+        });
+
+        final api = MobileApiServices(
+          client: MobileApiClient(
+            apiBaseUrl: 'https://example.test/api/mobile/v1',
+            apiKey: 'key-123',
+            employeeCode: '12345',
+            httpClient: mock,
+          ),
+        );
+
+        await api.completeExecutionWithEvidence(
+          employeeId: '3',
+          executionId: '10',
+          idempotencyKey: 'idem-5',
+          payload: const {
+            'device_started_at': '2026-10-15T10:00:00Z',
+            'device_completed_at': '2026-10-15T10:05:00Z',
+            'answers': <String, dynamic>{},
+          },
+          files: [
+            http.MultipartFile.fromBytes(
+              'files',
+              [9, 8, 7],
+              filename: 'doc.pdf',
+            ),
+          ],
+          fileQuestionIds: const ['q_doc'],
+          evidenceMetadataJson: '[{"question_id":"q_doc","kind":"file"}]',
+        );
+
+        expect(rawBody, contains('name="file_question_ids"'));
+        expect(rawBody, contains('q_doc'));
+        expect(rawBody, contains('name="evidence_metadata"'));
+        expect(rawBody, contains('doc.pdf'));
+      },
+    );
+  });
+
+  group('ChecklistEngine', () {
+    test('evaluates all 10 condition operators and catalog attributes', () {
+      final qCatalog = ChecklistQuestion.fromJson({
+        'id': 'paddock',
+        'text': 'Piquete',
+        'audioText': 'Piquete',
+        'answerType': 'dropdown',
+        'catalogOptions': [
+          {
+            'value': 'p1',
+            'label': 'Piquete 1',
+            'attributes': {'lot_size': 45, 'tag': 'irrigated'},
+          },
+        ],
+      });
+      final questions = {'paddock': qCatalog};
+      final answers = <String, Object?>{
+        'paddock': 'p1',
+        'temp': 38.5,
+        'notes': 'Bomba funcionando',
+        'empty_q': '',
+        'tags': ['A', 'B'],
+      };
+
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'paddock',
+            operator: 'eq',
+            answer: 'p1',
+          ),
+          answers,
+          questionsById: questions,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'paddock',
+            operator: 'ne',
+            answer: 'p2',
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'temp',
+            operator: 'gt',
+            answer: 38,
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'temp',
+            operator: 'gte',
+            answer: 38.5,
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'temp',
+            operator: 'lt',
+            answer: 39,
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'temp',
+            operator: 'lte',
+            answer: 38.5,
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'temp',
+            operator: 'between',
+            answer: 37,
+            answerTo: 39,
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'notes',
+            operator: 'contains',
+            answer: 'bomba',
+          ),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(questionId: 'empty_q', operator: 'empty'),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(questionId: 'tags', operator: 'notEmpty'),
+          answers,
+        ),
+        isTrue,
+      );
+      expect(
+        ChecklistEngine.evaluateCondition(
+          const ChecklistCondition(
+            questionId: 'paddock',
+            attribute: 'lot_size',
+            operator: 'gte',
+            answer: 40,
+          ),
+          answers,
+          questionsById: questions,
+        ),
+        isTrue,
+      );
+    });
+
+    test('supports displayWhenAll, requiredWhenAny, jumpWhenAnswers, and endWhenAnswers', () {
+      final q1 = ChecklistQuestion.fromJson({
+        'id': 'q1',
+        'text': 'Inicio',
+        'audioText': 'Inicio',
+        'answerType': 'singleChoice',
+        'options': ['Seguir', 'Pular', 'Encerrar'],
+        'jumpWhenAnswers': {'Pular': 'q3'},
+        'endWhenAnswers': ['Encerrar'],
+      });
+      final q2 = ChecklistQuestion.fromJson({
+        'id': 'q2',
+        'text': 'Meio',
+        'audioText': 'Meio',
+        'answerType': 'text',
+        'displayWhenAll': [
+          {'questionId': 'q1', 'operator': 'eq', 'answer': 'Seguir'},
+        ],
+      });
+      final q3 = ChecklistQuestion.fromJson({
+        'id': 'q3',
+        'text': 'Fim',
+        'audioText': 'Fim',
+        'answerType': 'text',
+        'requiredWhenAny': [
+          {'questionId': 'q1', 'operator': 'eq', 'answer': 'Pular'},
+        ],
+      });
+
+      final visJump = ChecklistEngine.computeVisibleQuestions(
+        [q1, q2, q3],
+        {'q1': 'Pular'},
+      );
+      expect(visJump.map((q) => q.id).toList(), ['q1', 'q3']);
+      expect(
+        ChecklistEngine.isRequired(q3, {'q1': 'Pular'}),
+        isTrue,
+      );
+
+      final visEnd = ChecklistEngine.computeVisibleQuestions(
+        [q1, q2, q3],
+        {'q1': 'Encerrar'},
+      );
+      expect(visEnd.map((q) => q.id).toList(), ['q1']);
+    });
+
+    test('evaluates arithmetic formulas safely', () {
+      final result = ChecklistEngine.evaluateFormula(
+        '(a + b) * 2 - c / 2',
+        {'a': 10, 'b': '5', 'c': 4},
+      );
+      expect(result, 28.0);
+      expect(ChecklistEngine.evaluateFormula('10 / 0', {}), isNull);
+    });
+
+    test('validates bounds, textFormat, selections, comments, grid, and repeat', () {
+      final qEmail = ChecklistQuestion.fromJson({
+        'id': 'email',
+        'text': 'Email',
+        'audioText': 'Email',
+        'answerType': 'shortText',
+        'textFormat': 'email',
+        'required': true,
+      });
+      expect(
+        ChecklistEngine.validateAnswer(
+          qEmail,
+          const ChecklistAnswerState(questionId: 'email', answer: 'bad'),
+          {},
+        ),
+        isNotNull,
+      );
+      expect(
+        ChecklistEngine.validateAnswer(
+          qEmail,
+          const ChecklistAnswerState(
+            questionId: 'email',
+            answer: 'user@farm.com',
+          ),
+          {},
+        ),
+        isNull,
+      );
+
+      final qMulti = ChecklistQuestion.fromJson({
+        'id': 'multi',
+        'text': 'Itens',
+        'audioText': 'Itens',
+        'answerType': 'multipleChoice',
+        'options': ['A', 'B', 'C'],
+        'minSelections': 2,
+        'commentRequiredWhenAnswers': ['C'],
+      });
+      expect(
+        ChecklistEngine.validateAnswer(
+          qMulti,
+          const ChecklistAnswerState(questionId: 'multi', answer: ['A']),
+          {},
+        ),
+        isNotNull,
+      );
+      expect(
+        ChecklistEngine.validateAnswer(
+          qMulti,
+          const ChecklistAnswerState(questionId: 'multi', answer: ['A', 'C']),
+          {},
+        ),
+        isNotNull,
+      );
+      expect(
+        ChecklistEngine.validateAnswer(
+          qMulti,
+          const ChecklistAnswerState(
+            questionId: 'multi',
+            answer: ['A', 'C'],
+            additionalText: 'Justificado',
+          ),
+          {},
+        ),
+        isNull,
+      );
+
+      final qGrid = ChecklistQuestion.fromJson({
+        'id': 'g1',
+        'text': 'Grade',
+        'audioText': 'Grade',
+        'answerType': 'grid',
+        'required': true,
+        'grid': {
+          'rows': [
+            {'id': 'r1', 'label': 'Motor'},
+          ],
+          'columns': [
+            {'id': 'c1', 'label': 'Horas', 'type': 'integer', 'minValue': 0},
+          ],
+        },
+      });
+      expect(
+        ChecklistEngine.validateAnswer(
+          qGrid,
+          const ChecklistAnswerState(
+            questionId: 'g1',
+            answer: {
+              'r1': {'c1': 1.5},
+            },
+          ),
+          {},
+        ),
+        isNotNull,
+      );
+      expect(
+        ChecklistEngine.validateAnswer(
+          qGrid,
+          const ChecklistAnswerState(
+            questionId: 'g1',
+            answer: {
+              'r1': {'c1': 12},
+            },
+          ),
+          {},
+        ),
+        isNull,
+      );
+
+      final qPhoto = ChecklistQuestion.fromJson({
+        'id': 'ph',
+        'text': 'Foto',
+        'audioText': 'Foto',
+        'answerType': 'photo',
+        'required': true,
+        'minFiles': 1,
+      });
+      expect(
+        ChecklistEngine.validateAnswer(
+          qPhoto,
+          ChecklistAnswerState(
+            questionId: 'ph',
+            photos: [XFile('/tmp/fake.jpg')],
+          ),
+          {},
+        ),
+        isNull,
+      );
+    });
+
+    test('formatAnswerForDisplay handles String, num, bool, List, Map, and null without throwing', () {
+      expect(ChecklistEngine.formatAnswerForDisplay(null), '');
+      expect(ChecklistEngine.formatAnswerForDisplay('Sim'), 'Sim');
+      expect(ChecklistEngine.formatAnswerForDisplay(42.5), '42.5');
+      expect(ChecklistEngine.formatAnswerForDisplay(true), 'Sim');
+      expect(ChecklistEngine.formatAnswerForDisplay(['A', 'B']), 'A, B');
+      expect(
+        ChecklistEngine.formatAnswerForDisplay({
+          'r1': {'c1': 10},
+        }),
+        'r1 [c1: 10]',
+      );
+    });
+  });
+}

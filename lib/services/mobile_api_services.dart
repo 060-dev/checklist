@@ -223,24 +223,31 @@ class MobileApiServices {
     List<String> audioQuestionIds = const [],
     List<http.MultipartFile> videos = const [],
     List<String> videoQuestionIds = const [],
+    List<http.MultipartFile> files = const [],
+    List<String> fileQuestionIds = const [],
+    String? evidenceMetadataJson,
   }) async {
     final fields = <MapEntry<String, String>>[
       MapEntry('payload', jsonEncode(payload)),
+      if ((evidenceMetadataJson ?? '').trim().isNotEmpty)
+        MapEntry('evidence_metadata', evidenceMetadataJson!.trim()),
     ];
 
     // Structured evidence must be sent as repeated fields in the same order:
     // - photos + photo_question_ids
     // - audios + audio_question_ids
+    // - videos + video_question_ids
+    // - files + file_question_ids
     // (The service validates 1:1 cardinality.)
-    final files = <http.MultipartFile>[];
+    final multipartFiles = <http.MultipartFile>[];
 
-    if (photo != null) files.add(photo);
-    if (audio != null) files.add(audio);
+    if (photo != null) multipartFiles.add(photo);
+    if (audio != null) multipartFiles.add(audio);
 
     if (photos.isNotEmpty) {
       for (var i = 0; i < photos.length; i++) {
         final qid = (i < photoQuestionIds.length) ? photoQuestionIds[i] : '';
-        files.add(photos[i]);
+        multipartFiles.add(photos[i]);
         fields.add(MapEntry('photo_question_ids', qid));
       }
     }
@@ -248,7 +255,7 @@ class MobileApiServices {
     if (audios.isNotEmpty) {
       for (var i = 0; i < audios.length; i++) {
         final qid = (i < audioQuestionIds.length) ? audioQuestionIds[i] : '';
-        files.add(audios[i]);
+        multipartFiles.add(audios[i]);
         fields.add(MapEntry('audio_question_ids', qid));
       }
     }
@@ -256,8 +263,16 @@ class MobileApiServices {
     if (videos.isNotEmpty) {
       for (var i = 0; i < videos.length; i++) {
         final qid = (i < videoQuestionIds.length) ? videoQuestionIds[i] : '';
-        files.add(videos[i]);
+        multipartFiles.add(videos[i]);
         fields.add(MapEntry('video_question_ids', qid));
+      }
+    }
+
+    if (files.isNotEmpty) {
+      for (var i = 0; i < files.length; i++) {
+        final qid = (i < fileQuestionIds.length) ? fileQuestionIds[i] : '';
+        multipartFiles.add(files[i]);
+        fields.add(MapEntry('file_question_ids', qid));
       }
     }
 
@@ -266,10 +281,20 @@ class MobileApiServices {
           '/employees/$employeeId/executions/$executionId/complete-with-evidence',
       idempotencyKey: idempotencyKey,
       fields: fields,
-      files: files,
+      files: multipartFiles,
       decodeData: (json) =>
           (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
     );
+  }
+
+  Future<Uint8List> downloadReferenceAsset({
+    required String assetId,
+    required String taskId,
+  }) async {
+    final url = client
+        .buildUri('/reference-assets/$assetId', {'task_id': taskId})
+        .toString();
+    return client.getBinaryAbsoluteUrl(url);
   }
 
   Future<Uint8List> downloadEvidence({
@@ -529,22 +554,25 @@ class MobileApiServices {
     int pageSize = 25,
     bool viewAll = false,
   }) async {
-    final query = {
+    // `/me/purchases` only accepts `page` and `page_size`.
+    // `/purchases/requests` accepts full filters.
+    final query = <String, String>{
       'page': page.toString(),
       'page_size': pageSize.toString(),
-      if ((status ?? '').trim().isNotEmpty) 'status': status!.trim(),
-      if ((itemStatus ?? '').trim().isNotEmpty)
-        'item_status': itemStatus!.trim(),
-      if (farmId != null) 'farm_id': farmId.toString(),
-      if (sectorId != null) 'sector_id': sectorId.toString(),
-      if ((priority ?? '').trim().isNotEmpty) 'priority': priority!.trim(),
-      if (requesterId != null) 'requester_id': requesterId.toString(),
-      if ((search ?? '').trim().isNotEmpty) 'search': search!.trim(),
-      if ((dateFrom ?? '').trim().isNotEmpty) 'date_from': dateFrom!.trim(),
-      if ((dateTo ?? '').trim().isNotEmpty) 'date_to': dateTo!.trim(),
+      if (viewAll) ...{
+        if ((status ?? '').trim().isNotEmpty) 'status': status!.trim(),
+        if ((itemStatus ?? '').trim().isNotEmpty)
+          'item_status': itemStatus!.trim(),
+        if (farmId != null) 'farm_id': farmId.toString(),
+        if (sectorId != null) 'sector_id': sectorId.toString(),
+        if ((priority ?? '').trim().isNotEmpty) 'priority': priority!.trim(),
+        if (requesterId != null) 'requester_id': requesterId.toString(),
+        if ((search ?? '').trim().isNotEmpty) 'search': search!.trim(),
+        if ((dateFrom ?? '').trim().isNotEmpty) 'date_from': dateFrom!.trim(),
+        if ((dateTo ?? '').trim().isNotEmpty) 'date_to': dateTo!.trim(),
+      },
     };
 
-    // /me/purchases for own requests, /purchases/requests for all
     final path = viewAll ? '/purchases/requests' : '/me/purchases';
 
     final env = await client.getJson<Map<String, dynamic>>(
@@ -636,14 +664,15 @@ class MobileApiServices {
   Future<void> triagePurchaseItem({
     required String itemId,
     required String idempotencyKey,
-    required String action, // 'accept', 'return', 'cancel', 'adjust'
+    required String action, // 'accept', 'return', 'cancel', 'adjust_quantity'
     num? quantity,
     String? reason,
   }) async {
+    final normalizedAction = action == 'adjust' ? 'adjust_quantity' : action;
     await client.postJson<Map<String, dynamic>>(
       path: '/purchases/items/$itemId/triage',
       body: <String, dynamic>{
-        'action': action,
+        'action': normalizedAction,
         if (quantity != null) 'quantity': quantity,
         if (reason != null && reason.isNotEmpty) 'reason': reason,
       },
@@ -687,23 +716,25 @@ class MobileApiServices {
     return PurchaseDashboard(env.data ?? const <String, dynamic>{});
   }
 
+  List<dynamic> _extractArrayData(dynamic json) {
+    if (json is List) return json;
+    if (json is Map && json['items'] is List) {
+      return json['items'] as List;
+    }
+    return const <dynamic>[];
+  }
+
   Future<List<PurchaseNotification>> listPurchaseNotifications() async {
-    final env = await client.getJson<Map<String, dynamic>>(
+    final env = await client.getJson<List<dynamic>>(
       path: '/me/purchase-notifications',
-      query: {'page_size': '50'},
-      decodeData: (json) =>
-          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      decodeData: _extractArrayData,
     );
-    final data = env.data ?? const <String, dynamic>{};
-    final itemsRaw = data['items'];
     final items = <PurchaseNotification>[];
-    if (itemsRaw is List) {
-      for (final it in itemsRaw) {
-        if (it is Map<String, dynamic>) {
-          items.add(PurchaseNotification.fromJson(it));
-        } else if (it is Map) {
-          items.add(PurchaseNotification.fromJson(it.cast<String, dynamic>()));
-        }
+    for (final it in env.data ?? const <dynamic>[]) {
+      if (it is Map<String, dynamic>) {
+        items.add(PurchaseNotification.fromJson(it));
+      } else if (it is Map) {
+        items.add(PurchaseNotification.fromJson(it.cast<String, dynamic>()));
       }
     }
     return items;
@@ -724,56 +755,49 @@ class MobileApiServices {
 
   Future<Uint8List> downloadPurchaseAttachment({
     required String attachmentId,
+    bool viewAll = false,
   }) async {
-    final url = client
-        .buildUri('/me/purchases/attachments/$attachmentId')
-        .toString();
+    final path = viewAll
+        ? '/purchases/attachments/$attachmentId'
+        : '/me/purchases/attachments/$attachmentId';
+    final url = client.buildUri(path).toString();
     return client.getBinaryAbsoluteUrl(url);
   }
 
-  Future<List<PurchaseProduct>> listProducts() async {
-    final env = await client.getJson<Map<String, dynamic>>(
+  Future<List<PurchaseProduct>> listProducts({
+    bool includeInactive = false,
+  }) async {
+    final env = await client.getJson<List<dynamic>>(
       path: '/purchases/products',
-      query: {'page_size': '1000'}, // get them all for offline create
-      decodeData: (json) =>
-          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      query: includeInactive ? const {'include_inactive': 'true'} : null,
+      decodeData: _extractArrayData,
     );
-    final data = env.data ?? const <String, dynamic>{};
-    final itemsRaw = data['items'];
     final items = <PurchaseProduct>[];
-    if (itemsRaw is List) {
-      for (final it in itemsRaw) {
-        if (it is Map<String, dynamic>) {
-          items.add(PurchaseProduct.fromJson(it));
-        } else if (it is Map) {
-          items.add(PurchaseProduct.fromJson(it.cast<String, dynamic>()));
-        }
+    for (final it in env.data ?? const <dynamic>[]) {
+      if (it is Map<String, dynamic>) {
+        items.add(PurchaseProduct.fromJson(it));
+      } else if (it is Map) {
+        items.add(PurchaseProduct.fromJson(it.cast<String, dynamic>()));
       }
     }
     return items;
   }
 
-  Future<List<Supplier>> listSuppliers() async {
-    final env = await client.getJson<Map<String, dynamic>>(
+  Future<List<Supplier>> listSuppliers({
+    bool includeInactive = false,
+  }) async {
+    final env = await client.getJson<List<dynamic>>(
       path: '/purchases/suppliers',
-      query: {'page_size': '1000'},
-      decodeData: (json) =>
-          (json is Map) ? json.cast<String, dynamic>() : <String, dynamic>{},
+      query: includeInactive ? const {'include_inactive': 'true'} : null,
+      decodeData: _extractArrayData,
     );
-    final data = env.data ?? const <String, dynamic>{};
-    final itemsRaw = data['items'];
     final items = <Supplier>[];
-    if (itemsRaw is List) {
-      for (final it in itemsRaw) {
-        if (it is Map<String, dynamic>) {
-          items.add(Supplier(it));
-        } else if (it is Map) {
-          items.add(Supplier(it.cast<String, dynamic>()));
-        }
+    for (final it in env.data ?? const <dynamic>[]) {
+      if (it is Map<String, dynamic>) {
+        items.add(Supplier(it));
+      } else if (it is Map) {
+        items.add(Supplier(it.cast<String, dynamic>()));
       }
-    }
-    if (items.isEmpty) {
-      items.add(const Supplier({'id': 1, 'name': 'Fornecedor Homolog Mock'}));
     }
     return items;
   }
@@ -828,16 +852,20 @@ class MobileApiServices {
     );
   }
 
+  /// `action`: `'approve' | 'reject' | 'request_information'`.
+  /// `paymentMethod`: `'debit' | 'credit' | 'boleto' | 'pix' | 'other'`.
   Future<MobileApiEnvelope<void>> makeApprovalDecision({
     required int approvalId,
-    required String decision, // 'approve', 'reject', 'info_requested'
+    required String action,
     String? reason,
-    String? paymentMethod, // 'cash', 'pix', 'debit', 'credit', 'bank_transfer', 'boleto', 'other'
+    String? paymentMethod,
     String? paymentMethodOther,
     required String idempotencyKey,
   }) async {
+    final normalizedAction =
+        action == 'info_requested' ? 'request_information' : action;
     final body = <String, dynamic>{
-      'decision': decision,
+      'action': normalizedAction,
     };
     if (reason != null && reason.isNotEmpty) body['reason'] = reason;
     if (paymentMethod != null && paymentMethod.isNotEmpty) {
@@ -857,12 +885,35 @@ class MobileApiServices {
 
   Future<MobileApiEnvelope<void>> registerPurchase({
     required int itemId,
-    required String invoiceNumber,
+    required int supplierId,
+    required num quantity,
+    required num unitPrice,
+    required String purchasedOn,
+    int? quoteId,
+    String? orderNumber,
+    String? invoiceNumber,
+    bool isEmergency = false,
+    String? emergencyReason,
     required String idempotencyKey,
   }) async {
+    final body = <String, dynamic>{
+      'supplier_id': supplierId,
+      'quantity': quantity,
+      'unit_price': unitPrice,
+      'purchased_on': purchasedOn,
+      'is_emergency': isEmergency,
+      if (quoteId != null) 'quote_id': quoteId,
+      if (orderNumber != null && orderNumber.isNotEmpty)
+        'order_number': orderNumber,
+      if (invoiceNumber != null && invoiceNumber.isNotEmpty)
+        'invoice_number': invoiceNumber,
+      if (emergencyReason != null && emergencyReason.isNotEmpty)
+        'emergency_reason': emergencyReason,
+    };
+
     return client.postJson<void>(
       path: '/purchases/items/$itemId/purchase',
-      body: {'invoice_number': invoiceNumber},
+      body: body,
       idempotencyKey: idempotencyKey,
       decodeData: (_) {},
     );

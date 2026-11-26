@@ -27,7 +27,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
   bool _loadingMore = false;
   String? _error;
   List<PurchaseRequestSummary> _items = const [];
-  String _statusFilter = 'pending';
+  String _statusFilter = 'all';
   bool _fromCache = false;
   int _currentPage = 1;
   bool _hasMore = true;
@@ -75,6 +75,9 @@ class _PurchasesPageState extends State<PurchasesPage> {
       return;
     }
 
+    final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
+    final apiStatus = _statusFilter == 'all' ? null : _statusFilter;
+
     final client = MobileApiClient(
       apiBaseUrl: session.apiBaseUrl.trim(),
       apiKey: session.apiKey.trim(),
@@ -84,9 +87,10 @@ class _PurchasesPageState extends State<PurchasesPage> {
     final api = MobileApiServices(client: client);
     try {
       final res = await api.listPurchases(
-        status: _statusFilter,
+        status: apiStatus,
         page: 1,
         pageSize: _pageSize,
+        viewAll: useAllEndpoint,
       );
       final items = res.items
           .where((item) => _matchesStatus(item.status, _statusFilter))
@@ -123,7 +127,7 @@ class _PurchasesPageState extends State<PurchasesPage> {
         setState(() {
           if (cached != null) {
             _items = cached.items
-                .where((item) => item.status == _statusFilter)
+                .where((item) => _matchesStatus(item.status, _statusFilter))
                 .toList();
             _fromCache = true;
             _error = null;
@@ -135,6 +139,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
           _loading = false;
         });
       }
+    } finally {
+      client.dispose();
     }
   }
 
@@ -146,6 +152,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
     });
 
     final session = context.read<AppSession>();
+    final useAllEndpoint = !session.purchaseCapabilities.isOwnScope;
+    final apiStatus = _statusFilter == 'all' ? null : _statusFilter;
     final client = MobileApiClient(
       apiBaseUrl: session.apiBaseUrl.trim(),
       apiKey: session.apiKey.trim(),
@@ -157,9 +165,10 @@ class _PurchasesPageState extends State<PurchasesPage> {
     try {
       final nextPage = _currentPage + 1;
       final res = await api.listPurchases(
-        status: _statusFilter,
+        status: apiStatus,
         page: nextPage,
         pageSize: _pageSize,
+        viewAll: useAllEndpoint,
       );
       if (mounted) {
         final newItems = res.items
@@ -191,6 +200,8 @@ class _PurchasesPageState extends State<PurchasesPage> {
           );
         });
       }
+    } finally {
+      client.dispose();
     }
   }
 
@@ -207,10 +218,13 @@ class _PurchasesPageState extends State<PurchasesPage> {
       spacing: AppSpacing.sm,
       runSpacing: 0,
       children: [
+        _filterChip('Todas', 'all'),
         _filterChip('Rascunhos', 'draft'),
-        _filterChip('Pendentes', 'pending'),
-        _filterChip('Aprovadas', 'approved'),
-        _filterChip('Rejeitadas', 'rejected'),
+        _filterChip('Em Validação', 'awaiting_validation'),
+        _filterChip('Em Andamento', 'in_progress'),
+        _filterChip('Parcial', 'partially_completed'),
+        _filterChip('Concluídas', 'completed'),
+        _filterChip('Canceladas', 'cancelled'),
       ],
     );
   }
@@ -348,46 +362,31 @@ class _PurchasesPageState extends State<PurchasesPage> {
         fg = AppColors.textPrimary;
         label = 'Rascunho';
         break;
-      case 'pending':
-      case 'submitted':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Pendente';
-        break;
-      case 'in_triage':
-      case 'triage':
       case 'awaiting_validation':
         bg = AppColors.warningLight;
         fg = AppColors.warning;
         label = 'Em Validação';
-        break;
-      case 'in_quote':
-      case 'quoting':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Em Cotação';
         break;
       case 'in_progress':
         bg = AppColors.infoLight;
         fg = AppColors.info;
         label = 'Em Andamento';
         break;
-      case 'in_approval':
-      case 'awaiting_approval':
-        bg = AppColors.warningLight;
-        fg = AppColors.warning;
-        label = 'Em Aprovação';
+      case 'partially_completed':
+        bg = AppColors.infoLight;
+        fg = AppColors.info;
+        label = 'Parcial';
         break;
-      case 'approved':
+      case 'completed':
         bg = AppColors.successLight;
         fg = AppColors.success;
-        label = 'Aprovada';
+        label = 'Concluída';
         break;
-      case 'rejected':
+      case 'cancelled':
       case 'canceled':
         bg = AppColors.errorLight;
         fg = AppColors.error;
-        label = status == 'canceled' ? 'Cancelada' : 'Rejeitada';
+        label = 'Cancelada';
         break;
       default:
         bg = AppColors.surfaceVariant;
@@ -501,11 +500,9 @@ class _PurchasesPageState extends State<PurchasesPage> {
   }
 
   bool _matchesStatus(String itemStatus, String filter) {
-    if (filter == 'pending') {
-      return itemStatus != 'draft' &&
-          itemStatus != 'approved' &&
-          itemStatus != 'rejected' &&
-          itemStatus != 'canceled';
+    if (filter == 'all') return true;
+    if (filter == 'cancelled') {
+      return itemStatus == 'cancelled' || itemStatus == 'canceled';
     }
     return itemStatus == filter;
   }
